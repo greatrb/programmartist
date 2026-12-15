@@ -10,15 +10,14 @@ Files:
 
 Verification:
   verify: ffprobe
-  landscape: 1920x1080 h264/yuvj420p 30/1 fps | aac 48000Hz 2ch | 30.000s | 6.9 MB
-  vertical: 1080x1920 h264/yuvj420p 30/1 fps | aac 48000Hz 2ch | 30.000s | 5.9 MB
-  verify: loudness -14.6 LUFS, true peak -1.9 dBTP
+  landscape: 1920x1080 h264/yuv420p 30/1 fps | aac 48000Hz 2ch | 30.000s | 5.9 MB
+  vertical: 1080x1920 h264/yuv420p 30/1 fps | aac 48000Hz 2ch | 30.000s | 5.1 MB
+  verify: loudness -14.6 LUFS, true peak -2.3 dBTP
   verify: both files are 30.0s h264+aac at the right sizes
 
 Narration:
 - voice: en_US-ryan-high
-- speech: 24.938s across 6 lines
-- note: line 5 ends at 26.39s and overlaps line 6 at 25.55s
+- speech: 23.417s across 6 lines
 
 Capture warnings:
 - none
