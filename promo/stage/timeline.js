@@ -16,7 +16,7 @@ const fade = (t, a, b, c, d) => Math.max(0, Math.min(ramp(t, a, b), 1 - ramp(t, 
 
 const stage = $("stage");
 
-const script = await fetch("./script.json").then((r) => r.json());
+const script = await fetch("../script.json").then((r) => r.json());
 let manifest = null;
 try {
   const res = await fetch("../build/footage/manifest.json", { cache: "no-store" });
