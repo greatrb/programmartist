@@ -172,9 +172,10 @@ protocol, the lock, pressure, the replay, watercolour and chalk, print, SVG, PDF
 PNG, symmetry, render determinism and the example script.
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the checks on
-every push. [`.github/workflows/pages.yml`](.github/workflows/pages.yml) deploys
-the app to GitHub Pages on every push to `main`; the live link at the top is that
-deploy. Both run on this repository.
+every push. The live link at the top is GitHub Pages, served from `main`:
+**Settings → Pages → Deploy from a branch → `main` / `(root)`**. The deploy
+workflow that tried to enable Pages itself was removed because a GitHub App
+cannot create a Pages site.
 
 ## Where things are
 
@@ -194,7 +195,8 @@ deploy. Both run on this repository.
 | `docs/` | the cover, the architecture, and a LinkedIn draft |
 | `tests.html` | the in-browser checks |
 | `tools/` | the headless runner (`npm test`) and the parser check (`npm run syntax`) |
-| `.github/workflows/` | the checks on every push, and Pages on `main` |
+| `.github/workflows/` | the checks on every push |
+| `.nojekyll` | Pages serves the files exactly as they are |
 
 ## Status
 
