@@ -10,6 +10,10 @@
 // an eraser erases pixels and a path cannot say what it removed.
 
 import { ensureImages, getLoadedImage, itemsOfLayer, pressureScale, renderDocument, renderLayerToCanvas, renderToCanvas } from "./renderer.js";
+import { lockedUiRects } from "./ui-model.js";
+import { chooseExportScreen, drawUiPageOnCanvas } from "./ui-underlay.js";
+import { pdfUiOverlay, svgUiOverlay } from "./ui-compose.js";
+import { paintDocFor } from "./page.js";
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const fmt = (value) => String(Math.round(value * 100) / 100);
@@ -26,6 +30,14 @@ const FORMATS = {
 export const EXPORT_FORMATS = Object.keys(FORMATS);
 
 /* ---------------------------------------------------------------- helpers */
+
+/** Resolve the paint page used by the exported screen, if the page has several. */
+function paintForExport(doc, screenId) {
+  if (!doc || doc.format !== "page") return { doc, screenId: screenId || null };
+  const screen = chooseExportScreen(doc, screenId);
+  if (!screen) return { doc, screenId: screenId || null };
+  return { doc: paintDocFor(doc, screen.id), screenId: screen.id };
+}
 
 function meanPressure(points) {
   if (!points.length) return 0.65;
@@ -131,15 +143,29 @@ function parseColor(color) {
 /* ------------------------------------------------------------------- PNG */
 
 export async function exportPNG(doc, options = {}) {
+  const resolved = paintForExport(doc, options.screenId);
+  doc = resolved.doc;
   await ensureImages(doc);
-  const { canvas } = renderToCanvas(doc, options.scale || 2);
+  const { canvas, scale } = renderToCanvas(doc, options.scale || 2);
+  const ctx = canvas.getContext("2d");
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  drawUiPageOnCanvas(ctx, doc, { screenId: resolved.screenId, paintImages: true });
+  ctx.restore();
   const blob = await toBlob(canvas, "image/png");
   return { blob, width: canvas.width, height: canvas.height, extension: "png", mime: "image/png" };
 }
 
 export async function exportJPEG(doc, options = {}) {
+  const resolved = paintForExport(doc, options.screenId);
+  doc = resolved.doc;
   await ensureImages(doc);
-  const { canvas } = renderToCanvas(doc, options.scale || 2);
+  const { canvas, scale } = renderToCanvas(doc, options.scale || 2);
+  const ctx = canvas.getContext("2d");
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  drawUiPageOnCanvas(ctx, doc, { screenId: resolved.screenId, paintImages: true });
+  ctx.restore();
   const blob = await toBlob(canvas, "image/jpeg", clamp(options.quality ?? 0.92, 0.3, 1));
   return { blob, width: canvas.width, height: canvas.height, extension: "jpg", mime: "image/jpeg" };
 }
@@ -156,6 +182,8 @@ export const PAGE_SIZES = ["a4", "a5", "letter"];
 
 /** A print: the paper on a white 300 dpi page, A4 by default. */
 export async function exportPrint(doc, options = {}) {
+  const resolved = paintForExport(doc, options.screenId);
+  doc = resolved.doc;
   await ensureImages(doc);
   const page = PAGES[options.page] || PAGES.a4;
   const dpi = clamp(options.dpi ?? 300, 72, 600);
@@ -184,6 +212,12 @@ export async function exportPrint(doc, options = {}) {
   const ox = (width - doc.canvas.width * fit) / 2;
   const oy = (height - doc.canvas.height * fit) / 2;
   renderDocument(doc, ctx, { s: fit, ox, oy }, { clear: false });
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.translate(ox, oy);
+  ctx.scale(fit, fit);
+  drawUiPageOnCanvas(ctx, doc, { screenId: resolved.screenId, paintImages: true });
+  ctx.restore();
 
   const blob = await toBlob(canvas, "image/png");
   return { blob, width, height, extension: "png", mime: "image/png", page: page.name };
@@ -235,6 +269,8 @@ function strokeToSvg(stroke, filters) {
 }
 
 export async function exportSVG(doc, options = {}) {
+  const resolved = paintForExport(doc, options.screenId);
+  doc = resolved.doc;
   await ensureImages(doc);
   const width = doc.canvas.width;
   const height = doc.canvas.height;
@@ -282,14 +318,31 @@ export async function exportSVG(doc, options = {}) {
         `<filter id="${id}" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="${fmt(Number(id.split("-")[1]) * 0.16)}"/></filter>`,
     )
     .join("");
+  const lockRects = lockedUiRects(doc);
+  const lockMask = lockRects.length
+    ? `<mask id="ui-lock-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}">` +
+      `<rect width="${width}" height="${height}" fill="white"/>` +
+      lockRects
+        .map(
+          (rect) =>
+            `<rect x="${fmt(rect.x)}" y="${fmt(rect.y)}" width="${fmt(rect.w)}" height="${fmt(rect.h)}" fill="black"/>`,
+        )
+        .join("") +
+      "</mask>"
+    : "";
+  const layerBody = lockRects.length
+    ? [`<g mask="url(#ui-lock-mask)">`, ...layers, "</g>"].join("\n")
+    : layers.join("\n");
+  const uiOverlay = svgUiOverlay(doc, { screenId: resolved.screenId });
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<title>${escapeXml(doc.name || "Untitled")}</title>`,
-    defs ? `<defs>${defs}</defs>` : "",
+    defs || lockMask ? `<defs>${defs}${lockMask}</defs>` : "",
     `<rect width="${width}" height="${height}" fill="${doc.canvas.background}"/>`,
-    ...layers,
+    layerBody,
+    uiOverlay,
     "</svg>",
     "",
   ]
@@ -363,6 +416,8 @@ function imageBytes(canvas) {
 }
 
 export async function exportPDF(doc, options = {}) {
+  const resolved = paintForExport(doc, options.screenId);
+  doc = resolved.doc;
   await ensureImages(doc);
 
   const portrait = doc.canvas.height >= doc.canvas.width;
@@ -439,6 +494,19 @@ export async function exportPDF(doc, options = {}) {
   content.push(`${fmt(background[0])} ${fmt(background[1])} ${fmt(background[2])} rg`);
   content.push(`${fmt(left)} ${fmt(bottom)} ${fmt(drawWidth)} ${fmt(drawHeight)} re f`);
 
+  const lockRects = lockedUiRects(doc);
+  if (lockRects.length) {
+    // Even-odd clip: the page minus the areas under locked UI frames.
+    const clipParts = [`${fmt(left)} ${fmt(bottom)} ${fmt(drawWidth)} ${fmt(drawHeight)} re`];
+    for (const rect of lockRects) {
+      clipParts.push(
+        `${fmt(toX(rect.x))} ${fmt(toY(rect.y + rect.h))} ${fmt(rect.w * factor)} ${fmt(rect.h * factor)} re`,
+      );
+    }
+    content.push("q");
+    content.push(`${clipParts.join(" ")} W* n`);
+  }
+
   for (const layer of doc.layers) {
     if (!layer.visible || layer.opacity <= 0) continue;
     const items = itemsOfLayer(doc, layer.id);
@@ -490,6 +558,17 @@ export async function exportPDF(doc, options = {}) {
     }
     content.push("Q");
   }
+  if (lockRects.length) content.push("Q");
+  const uiLines = pdfUiOverlay(doc, {
+    screenId: resolved.screenId,
+    factor,
+    left,
+    bottom,
+    addImage,
+    stateFor: (opacity) => stateName(opacity, "normal"),
+  });
+  const uiNeedsFonts = uiLines.length > 0;
+  if (uiNeedsFonts) content.push(...uiLines);
   content.push("Q");
   const contentStream = content.join("\n") + "\n";
 
@@ -561,9 +640,15 @@ export async function exportPDF(doc, options = {}) {
     .join(" ");
 
   begin(3);
+  const fontResources = uiNeedsFonts
+    ? " /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> " +
+      "/F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> " +
+      "/F3 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> " +
+      "/F4 << /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >> >>"
+    : "";
   write(
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageWidth)} ${fmt(pageHeight)}] ` +
-      `/Resources << /ProcSet [/PDF /ImageC] /ExtGState << ${gsResources} >> /XObject << ${imageResources} >> >> ` +
+      `/Resources << /ProcSet [/PDF /ImageC${uiNeedsFonts ? " /Text" : ""}] /ExtGState << ${gsResources} >> /XObject << ${imageResources} >>${fontResources} >> ` +
       `/Contents 4 0 R >>`,
   );
   end();

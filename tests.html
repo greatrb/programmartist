@@ -64,12 +64,74 @@
     <div id="summary"></div>
 
     <script type="module">
-      import { createDocument, PaintStore, normalizeDocument } from "./js/document.js";
-      import { renderToCanvas } from "./js/renderer.js";
+      import { createDocument, createLayer, PaintStore, normalizeDocument } from "./js/document.js";
+      import { renderDocument, renderToCanvas } from "./js/renderer.js";
       import { applyCommand, normalizeScript, PaintAgent, ScriptPlayer } from "./js/agent.js";
       import { exportDocument, exportSVG } from "./js/export.js";
-      import { mirrorPoint } from "./js/tools.js";
+      import { mirrorPoint, radialPoint, symmetryOps, symmetryPoint } from "./js/tools.js";
       import { DEMO_HEIGHT, DEMO_LAYERS, DEMO_NAME, DEMO_WIDTH, demoCommands, demoDocument, demoScript } from "./js/demo.js";
+      import {
+        SCREEN_DEVICES,
+        UiStore,
+        createUiDocument,
+        defaultTokens,
+        findComponent,
+        findNodePath,
+        layoutScreen,
+        lockedUiRects,
+        nodeLockInfo,
+        normalizeUiDocument,
+        resolveNode,
+        resolveNumber,
+        resolveValue,
+      } from "./js/ui-model.js";
+      import { exportCss, exportHtml, exportSwiftUI, exportUiDocument } from "./js/ui-export.js";
+      import { UiAgent, applyUiCommand, applyUiScript, normalizeUiScript } from "./js/ui-agent.js";
+      import {
+        PageStore,
+        SHARED_PAINT_PAGE_ID,
+        assignPaintPage,
+        createPageDocument,
+        createPaintPageForScreen,
+        normalizePage,
+        paintDocFor,
+        paintPageFor,
+        paintPagesOf,
+        resizePaintCanvasGeometry,
+        resizeScreenGeometry,
+        resolvedPaintPageId,
+        setLinkedMode,
+        setPageSize,
+        setScreenSize,
+        sizingOf,
+      } from "./js/page.js";
+      import { buildScreenBoard } from "./js/ui-preview.js";
+      import { drawUiUnderlay } from "./js/ui-underlay.js";
+      import { componentHasImage, nodePageRect, renderPaintSourceCanvas } from "./js/ui-paint-source.js";
+      import { pdfUiOverlay } from "./js/ui-compose.js";
+      import { SYNC_STORAGE_KEY, createPageSync } from "./js/sync.js";
+      import {
+        MAX_SNAPSHOTS,
+        createSnapshot,
+        deleteSnapshot,
+        listSnapshots,
+        renameSnapshot,
+      } from "./js/snapshots.js";
+      import { DESIGN_TEMPLATES, PAGE_TEMPLATES, createPageFromTemplate, designTemplateById, templateById } from "./js/templates.js";
+      import {
+        MAX_RECENT_PAGES,
+        RECENT_CARDS,
+        formatEditedTime,
+        listRecentPages,
+        recentEntry,
+        saveRecentList,
+        upsertRecentPage,
+      } from "./js/recents.js";
+      import { crc32, createZip } from "./js/zip.js";
+      import { SNAP_THRESHOLD, snapNodeRect } from "./js/snap.js";
+      import { curveHandlesAt, sampleCurve } from "./js/curve.js";
+      import { SHAPE_KINDS, sampleShape } from "./js/shapes.js";
+      import { saveSnapshots } from "./js/storage.js";
 
       const results = document.getElementById("results");
       const summary = document.getElementById("summary");
@@ -99,8 +161,47 @@
         if (!condition) throw new Error(message);
       }
 
+      async function waitUntil(condition, timeout = 1800) {
+        const start = Date.now();
+        while (Date.now() - start < timeout) {
+          if (condition()) return true;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        return Boolean(condition());
+      }
+
       const TINY_PNG =
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+      function readStoredZip(buffer) {
+        const view = new DataView(buffer);
+        const bytes = new Uint8Array(buffer);
+        const decoder = new TextDecoder();
+        const endOffset = bytes.length - 22;
+        if (endOffset < 0 || view.getUint32(endOffset, true) !== 0x06054b50) {
+          throw new Error("The zip has no end-of-central-directory record.");
+        }
+        const count = view.getUint16(endOffset + 10, true);
+        let offset = view.getUint32(endOffset + 16, true);
+        const files = new Map();
+        for (let index = 0; index < count; index += 1) {
+          if (view.getUint32(offset, true) !== 0x02014b50) throw new Error("Bad central directory header.");
+          if (view.getUint16(offset + 10, true) !== 0) throw new Error("Expected a stored zip entry.");
+          const size = view.getUint32(offset + 20, true);
+          const nameLength = view.getUint16(offset + 28, true);
+          const extraLength = view.getUint16(offset + 30, true);
+          const commentLength = view.getUint16(offset + 32, true);
+          const localOffset = view.getUint32(offset + 42, true);
+          const name = decoder.decode(bytes.slice(offset + 46, offset + 46 + nameLength));
+          if (view.getUint32(localOffset, true) !== 0x04034b50) throw new Error("Bad local file header.");
+          const localNameLength = view.getUint16(localOffset + 26, true);
+          const localExtraLength = view.getUint16(localOffset + 28, true);
+          const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+          files.set(name, bytes.slice(dataStart, dataStart + size));
+          offset += 46 + nameLength + extraLength + commentLength;
+        }
+        return files;
+      }
 
       await test("a good document becomes a clean one", () => {
         const doc = normalizeDocument({
@@ -543,6 +644,49 @@
         assert(both.x === 90 && both.y === 180, "both");
       });
 
+      await test("radial symmetry rotates points around the page centre", () => {
+        const quarter = radialPoint({ x: 75, y: 50, p: 0.8 }, 1 / 4, 100, 100);
+        assert(quarter.x === 50 && quarter.y === 75 && quarter.p === 0.8, `quarter ${quarter.x},${quarter.y}`);
+        const same = radialPoint({ x: 75, y: 50, p: 0.8 }, 1, 100, 100);
+        assert(same.x === 75 && same.y === 50, "a full turn returns home");
+        const ops4 = symmetryOps("radial", 4);
+        assert(
+          ops4.length === 3 && ops4.join("|") === "radial:1/4|radial:2/4|radial:3/4",
+          "four repeats make three twins",
+        );
+        assert(symmetryOps("radial", 6).length === 5 && symmetryOps("radial", 8).length === 7, "six and eight repeats");
+        const petals = [
+          { x: 75, y: 50, p: 0.5 },
+          ...symmetryOps("radial", 6).map((op) => symmetryPoint({ x: 75, y: 50, p: 0.5 }, op, 100, 100)),
+        ];
+        const sumX = petals.reduce((sum, point) => sum + point.x, 0);
+        const sumY = petals.reduce((sum, point) => sum + point.y, 0);
+        assert(Math.abs(sumX - 300) < 0.1 && Math.abs(sumY - 300) < 0.1, "six petals balance around the centre");
+        assert(symmetryOps("radial", 5).length === 5, "other repeat counts fall back to six");
+        assert(symmetryOps("both").length === 3 && symmetryOps("none").length === 0, "mirror modes stay the same");
+      });
+
+      await test("radial copies export like ordinary strokes", async () => {
+        const store = new PaintStore(createDocument({ width: 100, height: 100 }));
+        store.change((doc) => {
+          const seeded = [
+            [75, 50],
+            [70, 40],
+          ];
+          for (const op of [null, ...symmetryOps("radial", 4)]) {
+            const points = seeded.map(([x, y]) => {
+              const point = { x, y, p: 0.6 };
+              return op ? symmetryPoint(point, op, 100, 100) : point;
+            });
+            applyCommand(doc, { op: "stroke", tool: "pen", points, color: "#223344", width: 4 });
+          }
+        });
+        const svg = await exportSVG(store.doc);
+        const paths = svg.match(/<path /g) || [];
+        assert(paths.length === 4, `four paths, got ${paths.length}`);
+        assert(store.doc.strokes.every((stroke) => stroke.tool === "pen" && stroke.layerId === store.doc.strokes[0].layerId), "same layer and ordinary pen strokes");
+      });
+
       await test("the same strokes render the same pixels", () => {
         const store = new PaintStore(createDocument({ width: 80, height: 80 }));
         store.change((doc) => {
@@ -703,6 +847,1593 @@
         store.setDocument(demoDocument(), { record: false });
         assert(store.canUndo === false, "opening onto the demo records nothing");
         assert(store.doc.strokes.length > 0, "and it is painted");
+      });
+
+      /* ------------------------------------------------------------ Screens */
+
+      await test("a .ui document opens with tokens, three components and a welcome screen", () => {
+        const doc = createUiDocument();
+        assert(doc.format === "ui" && doc.version === 1, "the format and version are set");
+        assert(doc.tokens.color.accent === "#b33a2b", "the accent token is there");
+        assert(doc.components.length === 3, `${doc.components.length} components`);
+        assert(doc.components.some((c) => c.id === "cmp-button" && c.variants.length === 3), "Button has three variants");
+        const screen = doc.screens[0];
+        assert(screen.width === 390 && screen.height === 844, "a phone screen");
+        assert(screen.nodes.some((n) => n.type === "instance"), "the welcome screen uses components");
+        const again = normalizeUiDocument(JSON.parse(JSON.stringify(doc)), { repair: false });
+        assert(again.screens[0].nodes.length === screen.nodes.length, "it survives a strict round trip");
+      });
+
+      await test("a bad .ui node is refused strictly and dropped when repairing", () => {
+        const raw = {
+          format: "ui",
+          version: 1,
+          name: "Study",
+          components: [],
+          screens: [{ id: "s1", name: "S", width: 300, height: 400, nodes: [{ id: "ok", type: "text", text: "fine" }, { id: "bad", type: "hologram" }] }],
+        };
+        let threw = false;
+        try {
+          normalizeUiDocument(raw, { repair: false });
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "the unknown node type threw");
+        const fixed = normalizeUiDocument(raw, { repair: true });
+        assert(fixed.screens[0].nodes.length === 1 && fixed.screens[0].nodes[0].id === "ok", "repair kept the good node only");
+        let formatThrew = false;
+        try {
+          normalizeUiDocument({ format: "paint", version: 2 }, { repair: false });
+        } catch (error) {
+          formatThrew = true;
+        }
+        assert(formatThrew, "a .paint file is not a .ui file");
+      });
+
+      await test("tokens resolve and a change reaches every reference", () => {
+        const doc = createUiDocument();
+        assert(resolveNumber(doc.tokens, "$space.md", 0) === 12, "space token as pixels");
+        assert(resolveValue(doc.tokens, "$color.accent") === "#b33a2b", "colour token resolves");
+        assert(resolveValue(doc.tokens, "plain") === "plain", "a literal passes through");
+        doc.tokens.color.accent = "#2f6f8f";
+        doc.tokens.space.md = 18;
+        const html = exportHtml(doc);
+        assert(html.includes("--color-accent: #2f6f8f"), "HTML carries the new colour variable");
+        assert(html.includes("--space-md: 18px"), "HTML carries the new spacing variable");
+        assert(html.includes("var(--color-accent)"), "styles reference the variable");
+      });
+
+      await test("an instance takes its variant and its props", () => {
+        const doc = createUiDocument();
+        const quiet = resolveNode(doc, {
+          id: "inst-quiet",
+          type: "instance",
+          name: "Back",
+          rect: { x: 10, y: 20, w: 160, h: 48 },
+          style: {},
+          componentId: "cmp-button",
+          variantId: "quiet",
+          props: { label: "Go back" },
+        });
+        assert(quiet.style.fill === "transparent", "the quiet variant overrides the fill");
+        assert(quiet.style.color === "$color.ink", "the quiet variant overrides the ink");
+        assert(quiet.style.border && quiet.style.border.width === 1, "the quiet variant adds a border");
+        const label = quiet.children[0];
+        assert(label.text === "Go back", `the label prop is substituted (${label.text})`);
+        assert(label.id.startsWith("inst-quiet/"), "template child ids are scoped to the instance");
+        const danger = resolveNode(doc, {
+          id: "inst-danger",
+          type: "instance",
+          rect: { x: 0, y: 0, w: 160, h: 48 },
+          style: {},
+          componentId: "cmp-button",
+          variantId: "danger",
+          props: {},
+        });
+        assert(danger.style.fill === "$color.danger", "the danger variant uses the danger token");
+        assert(danger.children[0].text === "Delete", "variant default props fill in");
+        const inkCard = resolveNode(doc, {
+          id: "inst-card",
+          type: "instance",
+          rect: { x: 0, y: 0, w: 342, h: 170 },
+          style: {},
+          componentId: "cmp-card",
+          variantId: "ink",
+          props: { title: "Dark" },
+        });
+        assert(inkCard.style.border === undefined, "a null patch removes the border");
+        assert(inkCard.children.every((child) => child.style.color === "$color.canvas"), "textStyle patches the text children");
+      });
+
+      await test("a stack lays its children out by direction, gap, padding and stretch", () => {
+        const doc = normalizeUiDocument(
+          {
+            format: "ui",
+            version: 1,
+            name: "Layout",
+            components: [],
+            screens: [
+              {
+                id: "s-layout",
+                name: "Layout",
+                width: 300,
+                height: 400,
+                nodes: [
+                  {
+                    id: "stack-1",
+                    type: "stack",
+                    rect: { x: 10, y: 20, w: 240, h: 160 },
+                    style: { padding: "$space.lg", gap: "$space.sm", direction: "column", align: "stretch" },
+                    children: [
+                      { id: "a", type: "rect", rect: { x: 0, y: 0, w: 100, h: 30 } },
+                      { id: "b", type: "text", rect: { x: 0, y: 0, w: 100, h: 40 }, text: "hi" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          { repair: false },
+        );
+        const map = layoutScreen(doc, doc.screens[0]);
+        const stack = map.get("stack-1");
+        assert(stack.x === 10 && stack.y === 20, "the stack sits where it was placed");
+        const a = map.get("a");
+        const b = map.get("b");
+        assert(a.x === 26 && a.y === 36 && a.w === 208 && a.h === 30, `first child ${JSON.stringify(a)}`);
+        assert(b.x === 26 && b.y === 74 && b.w === 208 && b.h === 40, `second child ${JSON.stringify(b)}`);
+      });
+
+      await test("uiAgent builds a screen, adds a node, moves it and undoes", () => {
+        const store = new UiStore(createUiDocument());
+        const agent = new UiAgent({ store });
+        const screen = agent.api.screen({ name: "Detail", width: 390, height: 844 });
+        assert(store.doc.screens.length === 2 && store.doc.screens[1].id === screen.screenId, "the screen was added");
+        const node = agent.api.add({ type: "text", screenId: screen.screenId, text: "Hello", rect: { x: 20, y: 40, w: 200, h: 30 } });
+        assert(node.type === "text" && node.x === 20, "the node landed where asked");
+        agent.api.move({ id: node.id, dx: 15, dy: -10 });
+        let path = findNodePath(store.doc, node.id);
+        assert(path.node.rect.x === 35 && path.node.rect.y === 30, "move applied the delta");
+        agent.api.update({ id: node.id, text: "Changed", style: { color: "$color.accent" } });
+        path = findNodePath(store.doc, node.id);
+        assert(path.node.text === "Changed" && path.node.style.color === "$color.accent", "update changed text and style");
+        agent.api.resize({ id: node.id, w: 260, h: 44 });
+        assert(findNodePath(store.doc, node.id).node.rect.w === 260, "resize changed the width");
+        assert(agent.entries.length === 5 && agent.entries.every((entry) => entry.ok), "every command is logged");
+        agent.api.undo();
+        assert(findNodePath(store.doc, node.id).node.rect.w === 200, "undo put the width back");
+        agent.api.redo();
+        assert(findNodePath(store.doc, node.id).node.rect.w === 260, "redo restored it");
+        const bad = (() => {
+          try {
+            agent.api.remove("nope");
+            return false;
+          } catch (error) {
+            return true;
+          }
+        })();
+        assert(bad, "removing an unknown node is refused");
+        assert(agent.entries[0].ok === false, "the refusal is logged");
+      });
+
+      await test("a node becomes a component, and instances insert with props", () => {
+        const store = new UiStore(createUiDocument());
+        const agent = new UiAgent({ store });
+        const screenId = store.doc.screens[0].id;
+        const frame = agent.api.add({
+          type: "stack",
+          screenId,
+          name: "Plaque",
+          rect: { x: 30, y: 30, w: 220, h: 80 },
+          style: { fill: "$color.ink", padding: "$space.lg" },
+        });
+        const child = agent.api.add({ type: "text", parentId: frame.id, text: "Plaque", name: "Caption" });
+        const made = agent.api.component({ nodeId: frame.id, name: "Plaque" });
+        assert(made.componentId && store.doc.components.some((c) => c.id === made.componentId), "the component is in the library");
+        const replaced = findNodePath(store.doc, frame.id);
+        assert(replaced.node.type === "instance", "the node became an instance");
+        assert(store.doc.components.find((c) => c.id === made.componentId).root.children.length === 1, "the child moved into the template");
+        const inserted = agent.api.insert({
+          componentId: "cmp-button",
+          variantId: "primary",
+          screenId,
+          rect: { x: 40, y: 300, w: 180, h: 50 },
+          props: { label: "Ship it" },
+        });
+        const path = findNodePath(store.doc, inserted.id);
+        assert(path && path.node.type === "instance" && path.node.props.label === "Ship it", "the instance kept its props");
+        const resolved = resolveNode(store.doc, path.node);
+        assert(resolved.children[0].text === "Ship it", "the instance resolves the prop");
+        assert(child && findNodePath(store.doc, child.id) === null, "the old child id is gone from the screen tree");
+      });
+
+      await test("a variant command adds a variant, a token command changes a token", () => {
+        const store = new UiStore(createUiDocument());
+        const agent = new UiAgent({ store });
+        const variant = agent.api.variant({
+          componentId: "cmp-button",
+          name: "Ghost",
+          from: "quiet",
+          style: { fill: "$color.tint", border: null },
+        });
+        const component = store.doc.components.find((c) => c.id === "cmp-button");
+        const added = component.variants.find((v) => v.id === variant.variantId);
+        assert(added && added.name === "Ghost", "the variant is on the component");
+        assert(added.style.fill === "$color.tint", "the style patch was kept");
+        assert(!("border" in added.style), "a null patch removed the border");
+        assert(added.props.label === "Cancel", "it inherited the base variant props");
+        agent.api.token({ group: "color", name: "accent", value: "#2f6f8f" });
+        assert(store.doc.tokens.color.accent === "#2f6f8f", "the token changed");
+        let threw = false;
+        try {
+          agent.api.token({ group: "space", name: "md", value: "wide" });
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "a non-numeric spacing token is refused");
+      });
+
+      await test("a command script runs as one undo step and reports skipped commands", () => {
+        const store = new UiStore(createUiDocument());
+        const commands = normalizeUiScript({
+          commands: [
+            { op: "node", type: "text", screenId: store.doc.screens[0].id, id: "script-text", text: "Scripted" },
+            { op: "move", id: "missing-node", x: 4 },
+            { op: "update", id: "script-text", text: "Scripted twice" },
+          ],
+        });
+        const before = store.undoStack.length;
+        const outcome = store.change((draft) => applyUiScript(draft, commands), { script: true });
+        assert(outcome.results.length === 2, "two commands ran");
+        assert(outcome.errors.length === 1 && outcome.errors[0].index === 1, "the missing node was reported, not thrown");
+        assert(store.undoStack.length === before + 1, "the whole script is one undo step");
+        assert(findNodePath(store.doc, "script-text").node.text === "Scripted twice", "the last update stuck");
+        store.undo();
+        assert(findNodePath(store.doc, "script-text") === null, "undo removes the script's work in one step");
+      });
+
+      await test("HTML/CSS export carries tokens, screens, components and escaped text", () => {
+        const doc = createUiDocument();
+        doc.name = "Demo <file>";
+        const html = exportHtml(doc);
+        assert(html.startsWith("<!doctype html>"), "it is a whole page");
+        assert(html.includes("--color-accent: #b33a2b"), "token variables are in the stylesheet");
+        assert(html.includes('class="screen screen-welcome"'), "the screen is a section");
+        assert(html.includes('class="n n-stack'), "instances are expanded into nodes");
+        assert(html.includes("Start a screen"), "instance props are substituted");
+        assert(html.includes("Demo &lt;file&gt;"), "the title is escaped");
+        const css = exportCss(doc);
+        assert(css.includes(".n-stack { display: flex; }"), "stacks are flex in the stylesheet");
+        assert(css.includes(".n { position: absolute; }"), "nodes are positioned");
+        const one = exportHtml(doc, { screenId: doc.screens[0].id });
+        assert((one.match(/class="screen screen-/g) || []).length === 1, "screenId limits the export to one screen");
+      });
+
+      await test("SwiftUI export has tokens, component views, screen views and a preview", () => {
+        const doc = createUiDocument();
+        const swift = exportSwiftUI(doc);
+        assert(swift.includes("import SwiftUI"), "it imports SwiftUI");
+        assert(swift.includes("enum UITokens {"), "tokens are emitted");
+        assert(swift.includes("static let colorAccent = Color(hex: 0xB33A2B)"), "the accent token is a Color");
+        assert(swift.includes("struct UIButtonPrimary: View"), "a view per component variant");
+        assert(swift.includes("struct UICardPaper: View"), "the card views are there");
+        assert(swift.includes("struct WelcomeScreen: View"), "a view per screen");
+        assert(swift.includes("UIButtonPrimary(label: \"Start a screen\", width: 170, height: 48)"), "instances call the component view with their props and size");
+        assert(swift.includes("#Preview {"), "a preview is included");
+        assert(swift.includes("design: .serif"), "the heading font token maps to a serif design");
+        const one = exportSwiftUI(doc, { screenId: doc.screens[0].id });
+        assert((one.match(/struct WelcomeScreen: View/g) || []).length === 1, "one screen at a time works too");
+      });
+
+      await test("a .ui document round-trips through JSON without losing anything", () => {
+        const store = new UiStore(createUiDocument());
+        const agent = new UiAgent({ store });
+        agent.api.add({ type: "text", screenId: store.doc.screens[0].id, text: "Round trip" });
+        const round = normalizeUiDocument(JSON.parse(JSON.stringify(store.doc)), { repair: false });
+        assert(round.screens.length === store.doc.screens.length, "screens survive");
+        assert(round.components.length === store.doc.components.length, "components survive");
+        assert(round.screens[0].nodes.length === store.doc.screens[0].nodes.length, "nodes survive");
+        assert(JSON.stringify(round) === JSON.stringify(store.doc), "the cleaned document is stable");
+      });
+
+      /* ------------------------------------------------------ one page */
+
+      await test("a page holds the painting and the Screens layout together", () => {
+        const page = createPageDocument();
+        assert(page.format === "page" && page.version === 1, "the page format and version");
+        assert(page.canvas && Array.isArray(page.layers) && Array.isArray(page.strokes) && Array.isArray(page.images), "the paint half is there");
+        assert(page.tokens && page.components.length === 3 && page.screens.length === 1, "the UI half is there");
+        assert(page.screens[0].background === "$color.canvas", "the screen still uses tokens");
+        const round = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        assert(JSON.stringify(round) === JSON.stringify(page), "the page round-trips unchanged");
+      });
+
+      await test("older .paint and .ui files open into the same page", () => {
+        const paintDoc = createDocument({ width: 320, height: 240, name: "Old painting" });
+        applyCommand(paintDoc, { op: "stroke", points: [[10, 10], [80, 90]], color: "#223344", width: 6 });
+        const fromPaint = normalizePage(paintDoc, { repair: false });
+        assert(fromPaint.format === "page", "a .paint document becomes a page");
+        assert(fromPaint.strokes.length === 1 && fromPaint.canvas.width === 320, "the painting is kept");
+        assert(fromPaint.screens.length >= 1 && fromPaint.components.length === 3 && fromPaint.tokens, "a UI half is filled in");
+
+        const uiDoc = createUiDocument({ name: "Old layout" });
+        const fromUi = normalizePage(uiDoc, { repair: false });
+        assert(fromUi.format === "page", "a .ui document becomes a page");
+        assert(fromUi.screens.length === 1 && fromUi.screens[0].id === "screen-welcome", "the layout is kept");
+        assert(fromUi.layers.length >= 1 && Array.isArray(fromUi.strokes) && fromUi.strokes.length === 0, "a blank painting half is filled in");
+        const again = normalizePage(fromUi, { repair: false });
+        assert(again.screens[0].id === "screen-welcome" && again.format === "page", "the page opens again");
+      });
+
+      await test("each screen can reuse the shared painting or use its own or another paint page", () => {
+        const page = createPageDocument({ width: 100, height: 100, starter: false });
+        const first = page.screens[0];
+        const store = new PageStore(page);
+        store.change((doc) => applyCommand(doc, { op: "stroke", points: [[10, 50], [90, 50]], color: "#ff0000", width: 40 }));
+        const sharedBefore = store.doc.strokes.length;
+        store.change((doc) => applyCommand(doc, { op: "stroke", points: [[10, 50], [90, 50]], color: "#ff0000", width: 40 }));
+        const sharedStrokes = store.doc.strokes.length;
+        const second = store.change((doc) => {
+          const screen = { id: "screen-two", name: "Second", width: 100, height: 100, background: "$color.canvas", nodes: [] };
+          doc.screens.push(screen);
+          return screen;
+        });
+        const unique = store.change((doc) => createPaintPageForScreen(doc, second.id, { blank: true }));
+        const secondScreen = store.doc.screens.find((screen) => screen.id === second.id);
+        assert(unique && unique.id !== SHARED_PAINT_PAGE_ID, "the screen gets its own paint page");
+        assert(resolvedPaintPageId(store.doc, first) === SHARED_PAINT_PAGE_ID, "the first screen still reuses the shared painting");
+        assert(resolvedPaintPageId(store.doc, secondScreen) === unique.id, "the second screen points at its own paint page");
+        assert(store.doc.strokes.length === sharedStrokes && paintPageFor(store.doc, second.id).strokes.length === 0, "the blank page starts clean and leaves the shared page alone");
+        store.change((doc) => {
+          const target = paintPageFor(doc, second.id);
+          applyCommand(target, { op: "stroke", points: [[10, 50], [90, 50]], color: "#0000ff", width: 40 });
+        });
+        assert(store.doc.strokes.length === sharedStrokes && store.doc.strokes[0].color === "#ff0000", "painting the second screen leaves the shared painting alone");
+        const secondDoc = paintDocFor(store.doc, second.id);
+        assert(secondDoc.strokes.length === 1 && secondDoc.strokes[0].color === "#0000ff", "the second screen paints on its own page");
+        assert(paintDocFor(store.doc, first.id).strokes[0].color === "#ff0000", "the first screen still shows the shared painting");
+
+        const thirdId = store.change((doc) => {
+          const screen = { id: "screen-three", name: "Third", width: 100, height: 100, background: "$color.canvas", nodes: [] };
+          doc.screens.push(screen);
+          return screen.id;
+        });
+        store.change((doc) => assignPaintPage(doc, thirdId, unique.id));
+        assert(resolvedPaintPageId(store.doc, { id: thirdId, paintPageId: unique.id }) === unique.id, "another screen can reuse the same paint page");
+        assert(paintDocFor(store.doc, thirdId).strokes[0].color === "#0000ff", "the reusing screen sees the same painting");
+        assert(paintPagesOf(store.doc).length === 2, "there is the shared page and one extra paint page");
+
+        const round = normalizePage(JSON.parse(JSON.stringify(store.doc)), { repair: false });
+        assert(JSON.stringify(round) === JSON.stringify(store.doc), "paint pages and screen bindings round-trip through a page file");
+        const repaired = normalizePage(JSON.parse(JSON.stringify({ ...store.doc, screens: store.doc.screens.map((screen) => (screen.id === thirdId ? { ...screen, paintPageId: "missing" } : screen)) })), { repair: true });
+        assert(resolvedPaintPageId(repaired, repaired.screens.find((screen) => screen.id === thirdId)) === SHARED_PAINT_PAGE_ID, "an unknown paint page binding falls back to shared");
+
+        const copyPage = createPageDocument({ width: 100, height: 100, starter: false });
+        const copyStore = new PageStore(copyPage);
+        copyStore.change((doc) => applyCommand(doc, { op: "stroke", points: [[10, 10], [80, 80]], color: "#123456", width: 8 }));
+        const copied = copyStore.change((doc) => createPaintPageForScreen(doc, doc.screens[0].id));
+        assert(copied.strokes.length === 1 && copied.strokes[0].color === "#123456", "giving a screen its own page starts as a copy of the painting it had");
+      });
+
+      await test("per-screen paintings show in previews, HTML/CSS/SwiftUI and exports", async () => {
+        const page = createPageDocument({ width: 100, height: 100, starter: false });
+        const firstId = page.screens[0].id;
+        const store = new PageStore(page);
+        store.change((doc) => applyCommand(doc, { op: "stroke", points: [[10, 50], [90, 50]], color: "#ff0000", width: 40 }));
+        const secondId = store.change((doc) => {
+          doc.screens.push({ id: "screen-two", name: "Second", width: 100, height: 100, background: "$color.canvas", nodes: [] });
+          return "screen-two";
+        });
+        let unique;
+        store.change((doc) => {
+          unique = createPaintPageForScreen(doc, secondId, { blank: true });
+        });
+        store.change((doc) => applyCommand(paintPageFor(doc, secondId), { op: "stroke", points: [[10, 50], [90, 50]], color: "#0000ff", width: 40 }));
+        const doc = store.doc;
+        const firstBoard = buildScreenBoard(doc, doc.screens.find((screen) => screen.id === firstId), { scale: 1 });
+        const secondBoard = buildScreenBoard(doc, doc.screens.find((screen) => screen.id === secondId), { scale: 1 });
+        const firstBackdrop = firstBoard.querySelector("canvas.ui-paint-backdrop");
+        const secondBackdrop = secondBoard.querySelector("canvas.ui-paint-backdrop");
+        const firstPixel = firstBackdrop.getContext("2d").getImageData(50, 50, 1, 1).data;
+        const secondPixel = secondBackdrop.getContext("2d").getImageData(50, 50, 1, 1).data;
+        assert(firstPixel[0] > 150 && firstPixel[2] < 80, "the shared screen backdrop is red");
+        assert(secondPixel[2] > 150 && secondPixel[0] < 80, "the unique screen backdrop is blue");
+
+        const html = exportHtml(doc);
+        assert(html.includes('data-paint="shared"') && html.includes(`data-paint="${unique.id}"`), "HTML links each screen to its paint page");
+        const css = exportCss(doc);
+        assert(css.includes('.screen-paint[data-paint="shared"]') && css.includes(`.screen-paint[data-paint="${unique.id}"]`), "CSS carries one painted background per paint page");
+        const swift = exportSwiftUI(doc);
+        assert((swift.match(/if let painted = Image\(paintBase64:/g) || []).length === 2, "SwiftUI embeds each screen's own painting");
+
+        const redPng = await exportDocument(doc, "png", { scale: 1, screenId: firstId });
+        const bluePng = await exportDocument(doc, "png", { scale: 1, screenId: secondId });
+        const readCenter = async (blob) => {
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement("canvas");
+          canvas.width = 100;
+          canvas.height = 100;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(bitmap, 0, 0);
+          return ctx.getImageData(50, 50, 1, 1).data;
+        };
+        const red = await readCenter(redPng.blob);
+        const blue = await readCenter(bluePng.blob);
+        assert(red[0] > 150 && blue[2] > 150, "PNG export composites each screen's own paint page");
+
+        store.change((draft) => setPageSize(draft, 200, 200, { linked: true, scale: true }));
+        const resized = store.doc.paintPages.find((item) => item.id === unique.id);
+        assert(resized.canvas.width === 200 && resized.canvas.height === 200 && resized.strokes[0].points[0].x === 20, "linked page resizes unique paint pages and scales their painting");
+      });
+
+      await test("one undo stack serves a paint stroke and a Screens node", () => {
+        const store = new PageStore(createPageDocument());
+        const screenId = store.activeScreenId;
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[20, 20], [120, 100]], color: "#c73e1d", width: 8 });
+        });
+        store.change((doc) => applyUiCommand(doc, { op: "node", type: "text", screenId, id: "both-text", text: "Both halves" }));
+        assert(store.doc.strokes.length === 1, "the stroke is on the page");
+        assert(store.doc.screens[0].nodes.some((node) => node.id === "both-text"), "the node is on the page");
+        store.undo();
+        assert(store.doc.strokes.length === 1, "undo took back the node first");
+        assert(!store.doc.screens[0].nodes.some((node) => node.id === "both-text"), "the node is gone");
+        store.undo();
+        assert(store.doc.strokes.length === 0, "the second undo took back the stroke");
+        store.redo();
+        store.redo();
+        assert(store.doc.strokes.length === 1 && store.doc.screens[0].nodes.some((node) => node.id === "both-text"), "redo brings both back");
+      });
+
+      await test("a save from either mode keeps both halves and opens again", async () => {
+        const store = new PageStore(createPageDocument());
+        const screenId = store.activeScreenId;
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[20, 20], [120, 100]], color: "#c73e1d", width: 8 });
+        });
+        store.change((doc) => applyUiCommand(doc, { op: "node", type: "text", screenId, id: "both-text", text: "Both halves" }));
+
+        const paintFile = await exportDocument(store.doc, "paint");
+        assert(paintFile.extension === "paint", "the .paint extension is kept");
+        const openedFromPaint = normalizePage(JSON.parse(await paintFile.blob.text()), { repair: false });
+        assert(openedFromPaint.format === "page", "it opens as a page");
+        assert(openedFromPaint.strokes.length === 1 && openedFromPaint.screens[0].nodes.some((node) => node.id === "both-text"), "both halves survive the .paint file");
+
+        const uiFile = await exportUiDocument(store.doc, "ui");
+        assert(uiFile.extension === "ui", "the .ui extension is kept");
+        const openedFromUi = normalizePage(JSON.parse(await uiFile.blob.text()), { repair: false });
+        assert(openedFromUi.strokes.length === 1 && openedFromUi.screens[0].nodes.some((node) => node.id === "both-text"), "both halves survive the .ui file");
+      });
+
+      await test("the UI layout draws under paint and the painting draws under a screen", () => {
+        const page = createPageDocument();
+        const scratch = document.createElement("canvas");
+        scratch.width = 200;
+        scratch.height = 200;
+        const ctx = scratch.getContext("2d");
+        drawUiUnderlay(ctx, page, page.screens[0].id);
+        const data = ctx.getImageData(0, 0, 200, 200).data;
+        let underlayPixels = 0;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 0) underlayPixels += 1;
+        assert(underlayPixels > 0, "the UI layout drew pixels for Paint mode");
+
+        const blankBoard = buildScreenBoard(page, page.screens[0], { scale: 0.2 });
+        assert(blankBoard.querySelector("canvas.ui-paint-backdrop") === null, "a blank painting half adds no backdrop");
+
+        const store = new PageStore(page);
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[100, 100], [1200, 1200]], color: "#223344", width: 30 });
+        });
+        const board = buildScreenBoard(store.doc, store.doc.screens[0], { scale: 0.2 });
+        const backdrop = board.querySelector("canvas.ui-paint-backdrop");
+        assert(backdrop, "a painted page gets a paint backdrop in Screens");
+        const hiddenPaint = buildScreenBoard(store.doc, store.doc.screens[0], { scale: 0.2, paint: false });
+        assert(hiddenPaint.querySelector("canvas.ui-paint-backdrop") === null, "paint: false hides the painted layers in Screens");
+        const pixels = backdrop.getContext("2d").getImageData(0, 0, backdrop.width, backdrop.height).data;
+        let paintedPixels = 0;
+        for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0) paintedPixels += 1;
+        assert(paintedPixels > 0, "the painted layer shows on the screen backdrop");
+      });
+
+      /* ------------------------------------------------- painted image fills */
+
+      await test("a layer's clip rect clips its strokes on the page", () => {
+        const doc = createDocument({ width: 100, height: 100, background: "#ffffff" });
+        doc.layers.push(createLayer({ id: "clip-layer", name: "Clip", clip: { x: 40, y: 40, w: 20, h: 20 } }));
+        applyCommand(doc, { op: "stroke", layerId: "clip-layer", points: [[0, 0], [100, 100]], color: "#ff0000", width: 100 });
+        const normalized = normalizeDocument(JSON.parse(JSON.stringify(doc)), { repair: false });
+        const layer = normalized.layers.find((item) => item.id === "clip-layer");
+        assert(layer && layer.clip && layer.clip.x === 40 && layer.clip.w === 20, "the layer clip survives normalization");
+        const canvas = document.createElement("canvas");
+        canvas.width = 100;
+        canvas.height = 100;
+        const ctx = canvas.getContext("2d");
+        renderDocument(normalized, ctx, { s: 1, ox: 0, oy: 0 }, { background: false, onlyLayerId: "clip-layer" });
+        const inside = ctx.getImageData(50, 50, 1, 1).data;
+        const outside = ctx.getImageData(10, 10, 1, 1).data;
+        assert(inside[3] > 0, "the stroke shows inside the clip rect");
+        assert(outside[3] === 0, "the stroke is clipped outside the layer clip rect");
+      });
+
+      await test("a painted layer sourced by an image node renders in the preview and both exports", () => {
+        const page = createPageDocument();
+        page.layers.push(createLayer({ id: "layer-fill", name: "Fill", owner: "human", type: "vector" }));
+        applyCommand(page, {
+          op: "stroke",
+          layerId: "layer-fill",
+          points: [[100, 100], [300, 300]],
+          color: "#c73e1d",
+          width: 80,
+        });
+        page.screens[0].nodes.push({
+          id: "img-fill",
+          type: "image",
+          name: "Fill",
+          rect: { x: 24, y: 100, w: 120, h: 80 },
+          style: { radius: "$radius.md", fit: "cover" },
+          src: "",
+          paintLayerId: "layer-fill",
+        });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const node = doc.screens[0].nodes.find((item) => item.id === "img-fill");
+        assert(node && node.paintLayerId === "layer-fill", "the paint layer reference survives the normalizer");
+
+        const first = renderPaintSourceCanvas(doc, node, 120, 80, { pixelRatio: 1 });
+        assert(first, "the layer renders as a canvas for the node");
+        const data = first.getContext("2d").getImageData(0, 0, 120, 80).data;
+        let drawn = 0;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 0) drawn += 1;
+        assert(drawn > 0, "the layer's strokes show inside the node rect");
+
+        const store = new PageStore(doc);
+        const beforeUrl = first.toDataURL("image/png");
+        store.change((draft) => {
+          applyCommand(draft, {
+            op: "stroke",
+            layerId: "layer-fill",
+            points: [[40, 160], [120, 160]],
+            color: "#2f6f8f",
+            width: 40,
+          });
+        });
+        const repainted = store.doc.screens[0].nodes.find((item) => item.id === "img-fill");
+        const afterUrl = renderPaintSourceCanvas(store.doc, repainted, 120, 80, { pixelRatio: 1 }).toDataURL("image/png");
+        assert(afterUrl !== beforeUrl, "repainting the layer updates the node's source");
+
+        const board = buildScreenBoard(store.doc, store.doc.screens[0], { scale: 0.2 });
+        const el = board.querySelector('[data-node-id="img-fill"]');
+        assert(el && el.tagName === "CANVAS" && el.classList.contains("ui-paint-image"), "the preview draws the painted image as a canvas");
+
+        const html = exportHtml(store.doc);
+        assert(html.includes("n-paint-image") && /src="data:image\/png;base64,/.test(html), "HTML embeds the painted layer image");
+
+        const swift = exportSwiftUI(store.doc);
+        assert(swift.includes("extension Image") && swift.includes("paintBase64"), "SwiftUI has the painted-image helper");
+        assert(swift.includes('Image(paintBase64: "'), "the painted image is in the generated SwiftUI view");
+
+        store.change((draft) => {
+          draft.tokens.color.accent = "#123456";
+        });
+        const board2 = buildScreenBoard(store.doc, store.doc.screens[0], { scale: 0.2 });
+        assert(board2.querySelector('[data-node-id="img-fill"]')?.tagName === "CANVAS", "the painted node still renders after a token change");
+      });
+
+      await test("a component instance can source its image from a painted layer", () => {
+        const page = createPageDocument();
+        page.layers.push(createLayer({ id: "layer-photo", name: "Photo", owner: "human", type: "vector" }));
+        applyCommand(page, {
+          op: "stroke",
+          layerId: "layer-photo",
+          points: [[100, 100], [900, 900]],
+          color: "#4a6fa5",
+          width: 200,
+        });
+        page.components.push({
+          id: "cmp-photo",
+          name: "Photo",
+          description: "An image component",
+          root: {
+            id: "photo-root",
+            type: "image",
+            name: "Photo",
+            rect: { x: 0, y: 0, w: 200, h: 140 },
+            src: "https://example.com/old.png",
+            style: { radius: "$radius.md", fit: "cover" },
+          },
+          variants: [{ id: "default", name: "Default", props: {}, style: {}, textStyle: {} }],
+        });
+        page.screens[0].nodes.push({
+          id: "photo-instance",
+          type: "instance",
+          name: "Photo box",
+          rect: { x: 40, y: 420, w: 200, h: 140 },
+          style: {},
+          componentId: "cmp-photo",
+          variantId: "default",
+          props: {},
+          paintLayerId: "layer-photo",
+        });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const instance = doc.screens[0].nodes.find((item) => item.id === "photo-instance");
+        assert(instance.paintLayerId === "layer-photo", "the instance keeps its paint layer override");
+        const component = findComponent(doc, "cmp-photo");
+        assert(componentHasImage(component), "the component is known to hold an image");
+        const resolved = resolveNode(doc, instance);
+        assert(
+          resolved.type === "image" && resolved.paintLayerId === "layer-photo" && resolved.src === "",
+          "the instance override replaces the template URL",
+        );
+        const canvas = renderPaintSourceCanvas(doc, resolved, 200, 140, { pixelRatio: 1 });
+        assert(canvas, "the instance image renders from the layer");
+        const html = exportHtml(doc);
+        assert(html.includes("n-paint-image"), "HTML export renders the instance's painted image");
+        const swift = exportSwiftUI(doc);
+        assert(swift.includes('Image(paintBase64: "'), "SwiftUI export renders the instance's painted image");
+      });
+
+      await test("a Paint-here layer clips to the image node's rect mapped onto the page", () => {
+        const page = createPageDocument();
+        page.screens[0].nodes.push({
+          id: "img-here",
+          type: "image",
+          name: "Here",
+          rect: { x: 24, y: 100, w: 120, h: 80 },
+          style: { fit: "contain" },
+          src: "",
+        });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const rect = nodePageRect(doc, doc.screens[0], "img-here");
+        const scale = Math.min(doc.canvas.width / 390, doc.canvas.height / 844);
+        const ox = (doc.canvas.width - 390 * scale) / 2;
+        const expectedX = Math.round((ox + 24 * scale) * 100) / 100;
+        assert(rect && Math.abs(rect.x - expectedX) < 0.05, "the node maps onto the page under the Paint underlay fit");
+        assert(Math.abs(rect.w - 120 * scale) < 0.05, "the mapped rect is the node's rect at the underlay scale");
+        const tempLayer = createLayer({ id: "paint-here-img-here", name: "Paint · Here", clip: rect });
+        const layered = { ...doc, layers: [...doc.layers, tempLayer] };
+        const normalized = normalizePage(JSON.parse(JSON.stringify(layered)), { repair: false });
+        const roundLayer = normalized.layers.find((item) => item.id === "paint-here-img-here");
+        assert(roundLayer && roundLayer.clip && Math.abs(roundLayer.clip.x - rect.x) < 0.05, "the temporary layer's clip survives save and sync");
+      });
+
+      /* ------------------------------------------------------- live sync */
+
+      await test("two tabs on the same page sync changes, presence and selection", async () => {
+        const storeA = new PageStore(createPageDocument());
+        const storeB = new PageStore(createPageDocument());
+        const toastsB = [];
+        const syncA = createPageSync({ store: storeA });
+        const syncB = createPageSync({ store: storeB, notify: (text) => toastsB.push(text) });
+        try {
+          const met = await waitUntil(() => syncA.presenceCount() === 2 && syncB.presenceCount() === 2);
+          assert(met, "the two tabs saw each other (presence)");
+
+          storeA.change((doc) => {
+            applyCommand(doc, { op: "stroke", points: [[10, 10], [70, 70]], color: "#223344", width: 6 });
+          });
+          const gotStroke = await waitUntil(() => storeB.doc.strokes.length === 1);
+          assert(gotStroke, "the stroke arrived in the other tab");
+          assert(toastsB.some((text) => /another tab/i.test(text)), "the other tab was told the page changed");
+          assert(storeB.canUndo === false, "a remote change did not enter the local undo stack");
+
+          storeA.change((doc) =>
+            applyUiCommand(doc, { op: "node", type: "text", screenId: storeA.activeScreenId, id: "mark-node", text: "Mark" }),
+          );
+          const gotNode = await waitUntil(() =>
+            storeB.doc.screens[0].nodes.some((node) => node.id === "mark-node"),
+          );
+          assert(gotNode, "the screen node arrived in the other tab");
+
+          syncA.setSelection({ mode: "builder", screenId: storeA.activeScreenId, nodeId: "mark-node" });
+          const gotSelection = await waitUntil(() => syncB.getRemoteSelections().length === 1);
+          assert(gotSelection, "the other tab's selection arrived");
+          assert(syncB.getRemoteSelections()[0].selection.nodeId === "mark-node", "the selection names the node");
+          const board = buildScreenBoard(storeB.doc, storeB.doc.screens[0], {
+            scale: 0.2,
+            remoteSelections: syncB.getRemoteSelections(),
+          });
+          assert(board.querySelector(".ui-remote-select"), "the remote selection is drawn as a read-only outline");
+          assert(board.querySelector(".ui-remote-select .ui-select-handle") === null, "the remote outline has no handle");
+
+          syncA.setSelection(null);
+          const cleared = await waitUntil(() => syncB.getRemoteSelections().length === 0);
+          assert(cleared, "clearing the selection clears the other tab's outline");
+
+          // Two quick changes: both tabs settle on the newest document.
+          storeA.change((doc) => {
+            applyCommand(doc, { op: "stroke", points: [[1, 1], [9, 9]], color: "#111111", width: 2 });
+          });
+          storeB.change((doc) =>
+            applyUiCommand(doc, { op: "node", type: "text", screenId: storeB.activeScreenId, id: "conflict-node", text: "B" }),
+          );
+          const converged = await waitUntil(
+            () =>
+              JSON.stringify(normalizePage(storeA.doc)) === JSON.stringify(normalizePage(storeB.doc)),
+            2000,
+          );
+          assert(converged, "the newest change won and both tabs hold the same page");
+        } finally {
+          syncA.close();
+          syncB.close();
+        }
+      });
+
+      await test("the storage-event fallback carries the page when BroadcastChannel is not used", async () => {
+        const storeC = new PageStore(createPageDocument());
+        const storeD = new PageStore(createPageDocument());
+        const sender = createPageSync({ store: storeC, forceStorage: true });
+        const receiver = createPageSync({ store: storeD, forceStorage: true });
+        try {
+          storeC.change((doc) => {
+            applyCommand(doc, { op: "stroke", points: [[5, 5], [45, 45]], color: "#123456", width: 4 });
+          });
+          await new Promise((resolve) => setTimeout(resolve, 90));
+          const raw = localStorage.getItem(SYNC_STORAGE_KEY);
+          assert(raw, "the sender wrote a storage message");
+          const envelope = JSON.parse(raw);
+          assert(envelope.type === "doc" && envelope.origin, "the message is a document update with an origin");
+          window.dispatchEvent(new StorageEvent("storage", { key: SYNC_STORAGE_KEY, newValue: raw }));
+          const got = await waitUntil(() => storeD.doc.strokes.length === 1);
+          assert(got, "the storage message delivered the page to the other tab");
+          assert(storeD.canUndo === false, "the fallback change stayed out of the local undo stack");
+        } finally {
+          sender.close();
+          receiver.close();
+          try {
+            localStorage.removeItem(SYNC_STORAGE_KEY);
+          } catch (error) {
+            // Nothing to clean.
+          }
+        }
+      });
+
+      /* ---------------------------------------------------------- locks */
+
+      await test("a locked UI frame keeps paint strokes out of its area in exports", async () => {
+        const page = createPageDocument({ width: 390, height: 844 });
+        page.screens[0].nodes.push({
+          id: "lock-frame",
+          type: "frame",
+          name: "Shield",
+          rect: { x: 100, y: 200, w: 120, h: 100 },
+          style: {},
+          locked: true,
+        });
+        applyCommand(page, {
+          op: "stroke",
+          points: [[0, 0], [390, 844]],
+          color: "#ff0000",
+          width: 844,
+        });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const rects = lockedUiRects(doc);
+        assert(rects.length === 1, "the locked frame maps to one page rect");
+        assert(Math.abs(rects[0].x - 100) < 0.01 && Math.abs(rects[0].w - 120) < 0.01, "the rect matches the frame");
+        const canvas = document.createElement("canvas");
+        canvas.width = 390;
+        canvas.height = 844;
+        const ctx = canvas.getContext("2d");
+        renderDocument(doc, ctx, { s: 1, ox: 0, oy: 0 }, { background: false });
+        const inside = ctx.getImageData(150, 250, 1, 1).data;
+        const outside = ctx.getImageData(60, 60, 1, 1).data;
+        assert(inside[3] === 0, "no paint lands inside the locked frame");
+        assert(outside[3] > 0, "paint stays outside the locked frame");
+        const svg = await exportSVG(doc);
+        assert(svg.includes("ui-lock-mask") && svg.includes('mask="url(#ui-lock-mask)"'), "SVG masks the locked area");
+        const pdf = await exportDocument(doc, "pdf");
+        assert(pdf.blob.size > 0, "PDF exports with the lock clip");
+      });
+
+      await test("the same locks guard Screens, both for people and for the agent", () => {
+        const store = new PageStore(createPageDocument({ width: 390, height: 844, starter: false }));
+        const agent = new UiAgent({ store });
+        const screenId = store.activeScreenId;
+
+        agent.api.add({ type: "frame", screenId, id: "frame-lock", name: "Lock", rect: { x: 10, y: 10, w: 100, h: 80 } });
+        agent.api.update({ id: "frame-lock", locked: true });
+        assert(nodeLockInfo(store.doc.screens[0], "frame-lock").locked === true, "the frame reads as locked");
+        const refused = (work) => {
+          try {
+            work();
+            return false;
+          } catch (error) {
+            return true;
+          }
+        };
+        assert(refused(() => agent.api.update({ id: "frame-lock", locked: false })), "an agent cannot unlock a locked frame");
+        assert(refused(() => agent.api.move({ id: "frame-lock", x: 20 })), "an agent cannot move a locked frame");
+        assert(refused(() => agent.api.add({ type: "text", parentId: "frame-lock", text: "x" })), "an agent cannot add into a locked frame");
+
+        const layerId = store.doc.layers[0].id;
+        store.change((draft) => {
+          draft.layers[0].locked = true;
+        });
+        agent.api.add({
+          type: "image",
+          screenId,
+          id: "locked-image",
+          rect: { x: 20, y: 120, w: 120, h: 80 },
+          paintLayerId: layerId,
+        });
+        assert(refused(() => agent.api.update({ id: "locked-image", paintLayerId: null })), "an agent cannot replace a locked paint layer source");
+        assert(refused(() => agent.api.update({ id: "locked-image", src: "https://example.com/x.png" })), "an agent cannot swap a locked paint layer for a URL");
+        assert(refused(() => agent.api.update({ id: "locked-image", visible: false })), "an agent cannot hide a node using a locked paint layer");
+        assert(refused(() => agent.api.remove("locked-image")), "an agent cannot remove a node using a locked paint layer");
+
+        agent.api.updateScreen({ screenId, locked: true });
+        assert(refused(() => agent.api.updateScreen({ screenId, locked: false })), "an agent cannot unlock a locked screen");
+        assert(refused(() => agent.api.deleteScreen(screenId)), "an agent cannot delete a locked screen");
+      });
+
+      await test("hidden screens and frames are left out of the preview and exports", () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false });
+        page.screens[0].nodes.push({
+          id: "hidden-frame",
+          type: "frame",
+          name: "Hidden",
+          rect: { x: 20, y: 40, w: 200, h: 120 },
+          style: { fill: "$color.paper" },
+          visible: false,
+          children: [{ id: "hidden-child", type: "text", text: "Hidden words", rect: { x: 10, y: 10, w: 150, h: 24 } }],
+        });
+        page.screens[0].nodes.push({
+          id: "shown-text",
+          type: "text",
+          text: "Visible words",
+          rect: { x: 20, y: 200, w: 200, h: 24 },
+        });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const hiddenFrame = doc.screens[0].nodes.find((node) => node.id === "hidden-frame");
+        assert(hiddenFrame.visible === false, "the frame visibility survives normalization");
+        const board = buildScreenBoard(doc, doc.screens[0], { scale: 0.2 });
+        assert(board.querySelector('[data-node-id="hidden-frame"]') === null, "the preview omits the hidden frame");
+        assert(board.textContent.includes("Visible words"), "visible nodes still render");
+        const html = exportHtml(doc);
+        assert(!html.includes("Hidden words") && html.includes("Visible words"), "HTML leaves the hidden frame out");
+        const swift = exportSwiftUI(doc);
+        assert(!swift.includes("Hidden words") && swift.includes("Visible words"), "SwiftUI leaves the hidden frame out");
+
+        doc.screens[0].visible = false;
+        assert(!exportHtml(doc).includes("Visible words"), "a hidden screen is left out of HTML");
+        assert(!exportSwiftUI(doc).includes("Visible words"), "a hidden screen is left out of SwiftUI");
+        const canvas = document.createElement("canvas");
+        canvas.width = 100;
+        canvas.height = 100;
+        const ctx = canvas.getContext("2d");
+        drawUiUnderlay(ctx, doc, doc.screens[0].id);
+        const data = ctx.getImageData(0, 0, 100, 100).data;
+        let painted = 0;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 0) painted += 1;
+        assert(painted === 0, "the Paint underlay hides a hidden screen");
+      });
+
+      /* ------------------------------------------------- combined exports */
+
+      await test("PNG and Print combine painted layers under the UI screen", async () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false });
+        const screenId = page.screens[0].id;
+        page.screens[0].nodes.push({
+          id: "ui-text",
+          type: "text",
+          text: "Combined",
+          rect: { x: 40, y: 40, w: 220, h: 34 },
+          style: { color: "#00ff00", fontSize: "$size.title" },
+        });
+        page.screens[0].nodes.push({
+          id: "ui-blue",
+          type: "rect",
+          name: "Blue",
+          rect: { x: 20, y: 480, w: 120, h: 80 },
+          style: { fill: "#0000ff" },
+        });
+        applyCommand(page, {
+          op: "stroke",
+          points: [[20, 500], [360, 500]],
+          color: "#ff0000",
+          width: 80,
+        });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const png = await exportDocument(doc, "png", { scale: 1, screenId });
+        const bitmap = await createImageBitmap(png.blob);
+        const canvas = document.createElement("canvas");
+        canvas.width = 390;
+        canvas.height = 844;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(bitmap, 0, 0);
+        const paintOnly = ctx.getImageData(250, 500, 1, 1).data;
+        const over = ctx.getImageData(80, 500, 1, 1).data;
+        assert(paintOnly[0] > 200 && paintOnly[1] < 70 && paintOnly[2] < 70, "the red paint is in the PNG");
+        assert(over[2] > 200 && over[0] < 70 && over[1] < 70, "the UI rect is above the paint in the PNG");
+        const print = await exportDocument(doc, "print", { page: "a5", dpi: 300, screenId });
+        assert(print.blob && print.blob.size > 0, "Print exports the combined page");
+      });
+
+      await test("SVG and PDF keep the UI as vectors above the painted layers", async () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false });
+        const screenId = page.screens[0].id;
+        page.screens[0].nodes.push({
+          id: "ui-text",
+          type: "text",
+          text: "Combined",
+          rect: { x: 40, y: 40, w: 220, h: 34 },
+          style: { color: "#00ff00", fontSize: "$size.title" },
+        });
+        applyCommand(page, { op: "stroke", points: [[20, 500], [360, 500]], color: "#ff0000", width: 30 });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const svg = await exportSVG(doc, { screenId });
+        const paintAt = svg.indexOf('stroke="#ff0000"');
+        const uiAt = svg.indexOf('class="ui-overlay"');
+        assert(paintAt >= 0 && uiAt > paintAt, "painted paths come before the UI overlay in the SVG");
+        assert(svg.includes("<text") && svg.includes("Combined"), "the UI text stays vector text in the SVG");
+
+        const pdf = await exportDocument(doc, "pdf", { screenId });
+        const head = new TextDecoder("latin1").decode(new Uint8Array(await pdf.blob.arrayBuffer()));
+        assert(head.includes("/Font << /F1") && head.includes("/Times-Roman"), "the PDF has font resources for the UI text");
+        const lines = pdfUiOverlay(doc, {
+          screenId,
+          factor: 1,
+          left: 0,
+          bottom: 0,
+          addImage: () => ({ name: "Im1" }),
+        });
+        const content = lines.join("\n");
+        assert(content.includes("BT /F1") && content.includes("Combined"), "the PDF content stream draws the UI text");
+      });
+
+      await test("HTML/CSS and SwiftUI include the painted layers, with a UI-only option", () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false });
+        const screenId = page.screens[0].id;
+        page.screens[0].nodes.push({
+          id: "ui-text",
+          type: "text",
+          text: "Combined",
+          rect: { x: 40, y: 40, w: 220, h: 34 },
+          style: { color: "$color.ink", fontSize: "$size.title" },
+        });
+        applyCommand(page, { op: "stroke", points: [[20, 500], [360, 500]], color: "#ff0000", width: 30 });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+
+        const wholeHtml = exportHtml(doc, { screenId });
+        assert(wholeHtml.includes("screen-paint") && wholeHtml.includes("data:image/png;base64,"), "HTML embeds the painted layers");
+        assert(wholeHtml.includes("Combined"), "HTML still contains the UI");
+        const uiHtml = exportHtml(doc, { screenId, uiOnly: true });
+        assert(!uiHtml.includes("screen-paint") && !uiHtml.includes("data:image/png;base64,"), "UI-only HTML leaves the painting out");
+        assert(uiHtml.includes("Combined"), "UI-only HTML keeps the UI");
+
+        const wholeCss = exportCss(doc, { uiOnly: false });
+        assert(wholeCss.includes(".screen-paint"), "CSS carries the painted background");
+        const uiCss = exportCss(doc, { uiOnly: true });
+        assert(!uiCss.includes(".screen-paint"), "UI-only CSS leaves the painted background out");
+
+        const wholeSwift = exportSwiftUI(doc, { screenId });
+        assert(
+          wholeSwift.includes("painted.resizable().scaledToFit().frame(width: 390, height: 844)"),
+          "SwiftUI adds the painted layers behind the UI screen",
+        );
+        assert(wholeSwift.includes("Combined"), "SwiftUI contains the UI");
+        const uiSwift = exportSwiftUI(doc, { screenId, uiOnly: true });
+        assert(!uiSwift.includes("painted.resizable().scaledToFit().frame"), "UI-only SwiftUI leaves the painting out");
+        assert(uiSwift.includes("Combined"), "UI-only SwiftUI keeps the UI");
+
+        const saved = normalizePage(JSON.parse(JSON.stringify(doc)), { repair: false });
+        assert(saved.strokes.length === 1 && saved.screens[0].nodes.some((node) => node.id === "ui-text"), "a save keeps both halves");
+      });
+
+      /* ---------------------------------------------------------- history */
+
+      await test("a snapshot saves a named whole page with a thumbnail and never touches undo", async () => {
+        await saveSnapshots([]);
+        const store = new PageStore(createPageDocument({ width: 240, height: 240, starter: false }));
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[10, 10], [100, 100]], color: "#ff0000", width: 8 });
+        });
+        store.change((doc) =>
+          applyUiCommand(doc, { op: "node", type: "text", screenId: store.activeScreenId, id: "snap-text", text: "Snapshot", rect: { x: 10, y: 10, w: 120, h: 24 } }),
+        );
+        const undoBefore = store.undoStack.length;
+        const docBefore = JSON.stringify(store.doc);
+        const created = await createSnapshot({ doc: store.doc, name: "Before edit", screenId: store.activeScreenId });
+        assert(created.saved !== false, "the snapshot saved to the shelf");
+        assert(store.undoStack.length === undoBefore && JSON.stringify(store.doc) === docBefore, "capturing never changes the page or its undo stack");
+        assert(created.snapshot.name === "Before edit" && typeof created.snapshot.at === "string", "the snapshot is named and timestamped");
+        assert(created.snapshot.thumbnail.startsWith("data:image/"), "the snapshot has a combined thumbnail");
+        const list = await listSnapshots();
+        assert(list.length === 1 && list[0].id === created.snapshot.id, "the snapshot is listed");
+        assert(
+          list[0].doc.strokes.length === 1 && list[0].doc.screens[0].nodes.some((node) => node.id === "snap-text"),
+          "the snapshot keeps the painting and the UI",
+        );
+      });
+
+      await test("a snapshot restores in one undo step and can be renamed or deleted", async () => {
+        await saveSnapshots([]);
+        const store = new PageStore(createPageDocument({ width: 240, height: 240, starter: false }));
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[10, 10], [80, 80]], color: "#ff0000", width: 8 });
+        });
+        const created = await createSnapshot({ doc: store.doc, name: "Good state", screenId: store.activeScreenId });
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[20, 20], [120, 120]], color: "#00ff00", width: 8 });
+        });
+        assert(store.doc.strokes.length === 2, "the page changed after the snapshot");
+        store.setDocument(normalizePage(created.snapshot.doc, { repair: true }), { record: true });
+        assert(store.doc.strokes.length === 1, "restore replaced the page");
+        store.undo();
+        assert(store.doc.strokes.length === 2, "one undo returns the page before the restore");
+        store.redo();
+        assert(store.doc.strokes.length === 1, "redo restores the snapshot again");
+
+        await renameSnapshot(created.snapshot.id, "Renamed state");
+        let list = await listSnapshots();
+        assert(list[0].name === "Renamed state", "the snapshot is renamed");
+        await deleteSnapshot(created.snapshot.id);
+        list = await listSnapshots();
+        assert(list.length === 0, "the snapshot is deleted");
+        await saveSnapshots([]);
+      });
+
+      await test("snapshots keep the ten newest, newest first", async () => {
+        await saveSnapshots([]);
+        const store = new PageStore(createPageDocument({ width: 120, height: 120, starter: false }));
+        for (let index = 0; index < 11; index += 1) {
+          await createSnapshot({ doc: store.doc, name: `Snap ${index}`, screenId: store.activeScreenId });
+        }
+        const list = await listSnapshots();
+        assert(list.length === MAX_SNAPSHOTS && MAX_SNAPSHOTS === 10, "ten snapshots are kept");
+        assert(list[0].name === "Snap 10", "newest snapshot is first");
+        assert(!list.some((snapshot) => snapshot.name === "Snap 0"), "the oldest snapshot was dropped");
+        await saveSnapshots([]);
+      });
+
+      await saveSnapshots([]).catch(() => {});
+
+      /* ------------------------------------------------------ page sizing */
+
+      await test("a new page links Paint and Screens to the same pixel size", () => {
+        const page = createPageDocument();
+        assert(page.sizing && page.sizing.linked === true, "linked sizing is the default");
+        assert(page.canvas.width === page.screens[0].width && page.canvas.height === page.screens[0].height, "both halves share one size");
+        const square = createPageDocument({ width: 300, height: 300, starter: false });
+        assert(square.sizing.linked === true, "the new page is linked");
+        assert(square.canvas.width === 300 && square.canvas.height === 300, "Paint is 300 × 300");
+        assert(square.screens[0].width === 300 && square.screens[0].height === 300, "the UI screen is 300 × 300 too");
+      });
+
+      await test("resizing a linked page scales contents, or keeps them 1:1", () => {
+        const page = createPageDocument({ width: 300, height: 300, starter: false });
+        const store = new PageStore(page);
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[30, 30], [150, 150]], color: "#ff0000", width: 10 });
+          applyUiCommand(doc, {
+            op: "node",
+            type: "text",
+            screenId: store.activeScreenId,
+            id: "size-text",
+            text: "Hi",
+            rect: { x: 30, y: 60, w: 120, h: 30 },
+          });
+        });
+        store.change((doc) => setPageSize(doc, 600, 600, { linked: true, scale: true }));
+        assert(store.doc.canvas.width === 600 && store.doc.canvas.height === 600, "Paint is 600 × 600");
+        assert(store.doc.screens[0].width === 600 && store.doc.screens[0].height === 600, "the UI screen is 600 × 600");
+        const stroke = store.doc.strokes[0];
+        assert(stroke.points[0].x === 60 && stroke.points[0].y === 60 && stroke.width === 20, "the stroke was scaled with the page");
+        const node = store.doc.screens[0].nodes.find((item) => item.id === "size-text");
+        assert(node.rect.x === 60 && node.rect.y === 120 && node.rect.w === 240 && node.rect.h === 60, "the UI node was scaled with the page");
+
+        store.change((doc) => setPageSize(doc, 300, 300, { linked: true, scale: false }));
+        assert(store.doc.canvas.width === 300 && store.doc.screens[0].width === 300, "both halves are 300 × 300");
+        const keptStroke = store.doc.strokes[0];
+        const keptNode = store.doc.screens[0].nodes.find((item) => item.id === "size-text");
+        assert(keptStroke.points[0].x === 60 && keptStroke.width === 20, "Keep 1:1 left the stroke where it was");
+        assert(keptNode.rect.x === 60 && keptNode.rect.w === 240, "Keep 1:1 left the node where it was");
+      });
+
+      await test("flexible mode allows different sizes and linking adopts the UI screen size", () => {
+        const page = createPageDocument({ width: 500, height: 400, starter: false, linked: false });
+        assert(page.sizing.linked === false && page.canvas.width === 500 && page.screens[0].width === 390, "flexible keeps independent sizes");
+        const store = new PageStore(page);
+        const screenId = store.activeScreenId;
+        store.change((doc) => {
+          resizePaintCanvasGeometry(doc, 320, 260, true);
+        });
+        assert(store.doc.canvas.width === 320 && store.doc.screens[0].width === 390, "Paint and UI resize independently");
+        store.change((doc) => {
+          setScreenSize(doc, screenId, 300, 300, { scale: false });
+        });
+        assert(store.doc.screens[0].width === 300 && store.doc.canvas.width === 320, "a flexible screen can be 300 × 300 on its own");
+        store.change((doc) => {
+          setLinkedMode(doc, true, { screenId, scale: true });
+        });
+        assert(sizingOf(store.doc).linked === true, "linked is on");
+        assert(store.doc.canvas.width === 300 && store.doc.canvas.height === 300, "Paint adopted the UI screen's 300 × 300");
+        assert(store.doc.screens[0].width === 300 && store.doc.screens[0].height === 300, "every screen is 300 × 300");
+      });
+
+      await test("linked screen edits from the agent keep Paint and UI the same size", () => {
+        const store = new PageStore(createPageDocument({ width: 300, height: 300, starter: false }));
+        const agent = new UiAgent({ store });
+        agent.api.updateScreen({ screenId: store.activeScreenId, width: 420, height: 420 });
+        assert(store.doc.canvas.width === 420 && store.doc.screens[0].width === 420, "resizing a screen resized Paint too");
+        agent.api.screen({ name: "Second", width: 480, height: 360 });
+        assert(store.doc.canvas.width === 480 && store.doc.canvas.height === 360, "a new screen sized the linked page");
+        assert(store.doc.screens.every((screen) => screen.width === 480 && screen.height === 360), "every screen is 480 × 360");
+      });
+
+      /* --------------------------------------------------- start screen */
+
+      await test("page size templates are blank and template designs carry ready-made screens", () => {
+        assert(
+          PAGE_TEMPLATES.map((template) => template.name).join(", ") ===
+            "Blank paper, Phone screen, Desktop page, Poster, Sketchbook",
+          "the five page sizes are listed in order",
+        );
+        assert(PAGE_TEMPLATES.every((template) => template.starter === false), "every page size template is blank");
+        const phone = templateById("phone");
+        assert(phone.width === SCREEN_DEVICES.phone.width && phone.height === SCREEN_DEVICES.phone.height, "Phone screen uses the builder's phone preset");
+        const desktop = templateById("desktop");
+        assert(
+          desktop.width === SCREEN_DEVICES.desktop.width && desktop.height === SCREEN_DEVICES.desktop.height,
+          "Desktop page uses the builder's desktop preset",
+        );
+        const tokens = defaultTokens();
+        for (const template of PAGE_TEMPLATES) {
+          const doc = createPageFromTemplate(template);
+          assert(doc.name === template.name, `${template.name} names the page`);
+          assert(doc.canvas.width === template.width && doc.canvas.height === template.height, `${template.name} keeps its size`);
+          assert(doc.sizing.linked === true, `${template.name} is linked between Paint and Screens`);
+          assert(doc.screens[0].width === doc.canvas.width && doc.screens[0].height === doc.canvas.height, `${template.name} screens match the paper`);
+          assert(doc.tokens.color.accent === tokens.color.accent && doc.screens[0].background === "$color.canvas", `${template.name} uses the builder tokens`);
+          assert(doc.screens[0].nodes.length === 0 && doc.strokes.length === 0, `${template.name} opens blank`);
+        }
+        const phonePage = createPageFromTemplate("phone");
+        assert(phonePage.screens[0].id === "screen-1" && phonePage.screens[0].nodes.length === 0, "Phone screen is a blank phone-sized page");
+
+        assert(DESIGN_TEMPLATES.length >= 1 && DESIGN_TEMPLATES.every((item) => item.kind === "design"), "template designs are listed separately");
+        assert(designTemplateById("welcome-screen") && designTemplateById("desktop-landing"), "Welcome screen and Desktop landing are template designs");
+        const welcome = createPageFromTemplate("welcome-screen");
+        assert(
+          welcome.name === "Welcome screen" &&
+            welcome.canvas.width === SCREEN_DEVICES.phone.width &&
+            welcome.canvas.height === SCREEN_DEVICES.phone.height &&
+            welcome.screens[0].id === "screen-welcome" &&
+            welcome.screens[0].nodes.length > 0,
+          "Welcome screen design opens the starter phone screen filled with nodes",
+        );
+        const desktopDesign = createPageFromTemplate("desktop-landing");
+        assert(
+          desktopDesign.name === "Desktop landing" &&
+            desktopDesign.canvas.width === SCREEN_DEVICES.desktop.width &&
+            desktopDesign.canvas.height === SCREEN_DEVICES.desktop.height &&
+            desktopDesign.sizing.linked === true &&
+            desktopDesign.screens[0].id === "screen-desktop" &&
+            desktopDesign.screens[0].height === SCREEN_DEVICES.desktop.height &&
+            desktopDesign.screens[0].nodes.length > 0 &&
+            desktopDesign.tokens.color.accent === tokens.color.accent &&
+            desktopDesign.screens[0].background === "$color.canvas",
+          "Desktop landing design opens a filled desktop screen from the same tokens",
+        );
+      });
+
+      await test("recent pages keep whole documents, newest first, up to six stored and three shown", async () => {
+        await saveRecentList([]);
+        let list = [];
+        const first = createPageDocument({ width: 300, height: 300, starter: false, name: "First" });
+        const entryFirst = recentEntry(first, "recent-first", "2026-01-01T10:00:00.000Z");
+        assert(
+          entryFirst.name === "First" && entryFirst.width === 300 && entryFirst.height === 300 && entryFirst.at === "2026-01-01T10:00:00.000Z",
+          "a recent entry records name, dimensions and time",
+        );
+        assert(entryFirst.doc !== first && entryFirst.doc.canvas.width === 300, "the entry keeps a copy of the whole page");
+        list = upsertRecentPage(list, entryFirst);
+        const again = recentEntry(
+          createPageDocument({ width: 320, height: 240, starter: false, name: "First edited" }),
+          "recent-first",
+          "2026-01-01T11:00:00.000Z",
+        );
+        list = upsertRecentPage(list, again);
+        assert(list.length === 1 && list[0].name === "First edited" && list[0].width === 320, "saving the same page updates its entry instead of duplicating it");
+        for (let index = 0; index <= MAX_RECENT_PAGES; index += 1) {
+          const doc = createPageDocument({ width: 240 + index * 10, height: 240, starter: false, name: `Page ${index}` });
+          list = upsertRecentPage(list, recentEntry(doc, `recent-${index}`, `2026-01-02T10:0${index}:00.000Z`));
+        }
+        assert(list.length === MAX_RECENT_PAGES, "only the newest pages are kept");
+        assert(list[0].name === `Page ${MAX_RECENT_PAGES}`, "the newest page is first");
+        assert(RECENT_CARDS === 3, "the start screen shows up to three recent pages");
+        await saveRecentList(list);
+        const stored = await listRecentPages();
+        assert(
+          stored.length === MAX_RECENT_PAGES && stored[0].name === list[0].name && stored[0].doc.canvas.width === list[0].doc.canvas.width,
+          "recent pages persist on the shelf with their documents",
+        );
+        const base = Date.parse("2026-01-02T12:00:00.000Z");
+        assert(formatEditedTime("2026-01-02T11:59:30.000Z", base) === "Just now", "a fresh edit reads Just now");
+        assert(formatEditedTime("2026-01-02T11:55:00.000Z", base) === "5 min ago", "minutes are shown relative");
+        assert(formatEditedTime("2026-01-02T09:00:00.000Z", base) === "3 hr ago", "hours are shown relative");
+        await saveRecentList([]);
+      });
+      await saveRecentList([]).catch(() => {});
+
+      /* --------------------------------------------------------- shape tools */
+
+      await test("the shape tools sample lines, rectangles and ellipses as open or closed points", () => {
+        assert(SHAPE_KINDS.join(",") === "line,rectangle,ellipse", "Line, Rectangle and Ellipse are the shape tools");
+
+        const line = sampleShape(
+          "line",
+          { x: 10, y: 20, p: 0.2 },
+          { x: 110, y: 70, p: 0.8 },
+          { width: 200, height: 200 },
+        );
+        assert(line.length > 8, "a line is sampled into many points");
+        assert(line[0].x === 10 && line[0].y === 20 && line[line.length - 1].x === 110 && line[line.length - 1].y === 70, "the line runs from start to end");
+        assert(line[0].p === 0.2 && line[line.length - 1].p === 0.8, "pressure follows the drag");
+        assert(line.some((point) => point.p > 0.7), "pressure varies along the line");
+
+        const rect = sampleShape(
+          "rectangle",
+          { x: 80, y: 70, p: 0.5 },
+          { x: 20, y: 20, p: 0.5 },
+          { width: 200, height: 200 },
+        );
+        assert(rect.length > 16, "the rectangle perimeter is sampled");
+        assert(rect[0].x === 80 && rect[0].y === 70, "the rectangle starts at the drag start");
+        assert(rect[rect.length - 1].x === rect[0].x && rect[rect.length - 1].y === rect[0].y, "the rectangle closes on its first corner");
+        assert(rect.some((point) => point.x === 20 && point.y === 20), "the opposite corner is part of the loop");
+        assert(rect.every((point) => point.x >= 20 && point.x <= 80 && point.y >= 20 && point.y <= 70), "the rectangle stays in its drag bounds");
+
+        const ellipse = sampleShape(
+          "ellipse",
+          { x: 20, y: 30, p: 0.3 },
+          { x: 120, y: 90, p: 0.9 },
+          { width: 200, height: 200 },
+        );
+        assert(ellipse.length > 20, "the ellipse perimeter is sampled");
+        assert(ellipse[0].x === ellipse[ellipse.length - 1].x && ellipse[0].y === ellipse[ellipse.length - 1].y, "the ellipse closes on itself");
+        assert(ellipse.every((point) => point.x >= 20 && point.x <= 120 && point.y >= 30 && point.y <= 90), "the ellipse stays in its drag bounds");
+        assert(ellipse.some((point) => point.x > 115) && ellipse.some((point) => point.y > 85), "the ellipse reaches its bounds");
+        assert(ellipse[0].p === 0.3 && ellipse[ellipse.length - 1].p === 0.3 && Math.max(...ellipse.map((point) => point.p)) > 0.85, "pressure loops around the closed shape");
+        assert(sampleShape("rectangle", { x: 10, y: 10 }, { x: 10, y: 80 }, { width: 200, height: 200 }).length === 0, "a zero-width rectangle is dropped");
+      });
+
+      /* ---------------------------------------------------------- curve pen */
+
+      await test("the curve pen samples smooth Bézier points with pressure", () => {
+        const line = sampleCurve(
+          [
+            { x: 0, y: 0, p: 0.2 },
+            { x: 100, y: 0, p: 1 },
+          ],
+          false,
+          { width: 200, height: 200 },
+        );
+        assert(line.length > 8, "a segment is sampled into many points");
+        assert(
+          line[0].x === 0 && line[0].y === 0 && line[line.length - 1].x === 100 && line[line.length - 1].y === 0,
+          "the sampled curve starts and ends on its anchors",
+        );
+        assert(line[0].p === 0.2 && line[line.length - 1].p === 1, "pressure follows the anchors");
+        assert(line.every((point) => point.p >= 0.2 && point.p <= 1), "pressure stays between anchor pressures");
+
+        const arch = sampleCurve(
+          [
+            { x: 0, y: 0, p: 0.5, out: { x: 0, y: 100 } },
+            { x: 100, y: 0, p: 0.5, in: { x: 100, y: 100 } },
+          ],
+          false,
+          { width: 200, height: 200, step: 2 },
+        );
+        const mid = arch.reduce((best, point) => (Math.abs(point.x - 50) < Math.abs(best.x - 50) ? point : best), arch[0]);
+        assert(Math.abs(mid.x - 50) < 2 && Math.abs(mid.y - 75) < 2, "dragged handles pull the curve into a Bézier arch");
+
+        const loop = sampleCurve(
+          [
+            { x: 20, y: 20, p: 0.5 },
+            { x: 80, y: 20, p: 0.5 },
+            { x: 80, y: 80, p: 0.5 },
+          ],
+          true,
+          { width: 100, height: 100 },
+        );
+        assert(loop.length > 12, "a closed curve is sampled around its loop");
+        assert(loop[0].x === loop[loop.length - 1].x && loop[0].y === loop[loop.length - 1].y, "a closed curve returns to its first anchor");
+        assert(loop.every((point) => point.x >= 0 && point.x <= 100 && point.y >= 0 && point.y <= 100), "samples stay on the paper");
+
+        const handles = curveHandlesAt(
+          [
+            { x: 0, y: 0 },
+            { x: 60, y: 0 },
+            { x: 120, y: 0 },
+          ],
+          1,
+          false,
+        );
+        assert(Math.abs(handles.in.x - 40) < 0.01 && Math.abs(handles.out.x - 80) < 0.01, "tapped anchors get smooth Catmull-Rom handles");
+      });
+
+      /* ------------------------------------------------------- smart guides */
+
+      await test("smart guides snap edges and centres within 6 px and show guides", () => {
+        const movePage = createPageDocument({ width: 390, height: 300, starter: false });
+        movePage.screens[0].nodes = [
+          { id: "snap-a", type: "rect", name: "A", rect: { x: 100, y: 100, w: 80, h: 40 }, style: {} },
+          { id: "snap-b", type: "rect", name: "B", rect: { x: 250, y: 100, w: 80, h: 40 }, style: {} },
+          { id: "snap-locked", type: "rect", name: "Locked", rect: { x: 100, y: 260, w: 80, h: 40 }, style: {}, locked: true },
+        ];
+        const doc = normalizePage(JSON.parse(JSON.stringify(movePage)), { repair: false });
+        const screen = doc.screens[0];
+
+        assert(SNAP_THRESHOLD === 6, "the snap threshold is 6 px");
+        const away = snapNodeRect(doc, screen, "snap-a", { x: 243, y: 160, w: 80, h: 40 }, { mode: "move" });
+        assert(away.rect.x === 243, "a line 7 px away does not snap");
+        const edge = snapNodeRect(doc, screen, "snap-a", { x: 245, y: 160, w: 80, h: 40 }, { mode: "move" });
+        assert(edge.rect.x === 250, "a left edge within 6 px snaps to another node's left edge");
+        assert(
+          edge.guides.some((guide) => guide.kind === "alignment" && guide.orientation === "v" && guide.position === 250),
+          "a vertical guide appears at the snapped edge",
+        );
+        const centre = snapNodeRect(doc, screen, "snap-a", { x: 257, y: 160, w: 60, h: 40 }, { mode: "move" });
+        assert(centre.rect.x === 260, "a centre within 6 px snaps to another node's centre line");
+        assert(
+          centre.guides.some((guide) => guide.kind === "alignment" && guide.orientation === "v" && guide.position === 290),
+          "a guide appears on the snapped centre line",
+        );
+
+        const locked = snapNodeRect(doc, screen, "snap-a", { x: 97, y: 200, w: 80, h: 40 }, { mode: "move" });
+        assert(locked.rect.x === 100, "a locked node is a snap target");
+        const lockedNode = doc.screens[0].nodes.find((node) => node.id === "snap-locked");
+        assert(lockedNode.rect.x === 100 && lockedNode.rect.y === 260, "snapping never moves a locked node");
+
+        const resized = snapNodeRect(doc, screen, "snap-a", { x: 100, y: 100, w: 145, h: 40 }, { mode: "resize" });
+        assert(resized.rect.w === 150, "a resized trailing edge snaps to another node");
+        assert(
+          resized.guides.some((guide) => guide.kind === "alignment" && guide.orientation === "v" && guide.position === 250),
+          "the resize guide appears",
+        );
+
+        const framePage = createPageDocument({ width: 300, height: 300, starter: false });
+        framePage.screens[0].nodes = [
+          {
+            id: "snap-frame",
+            type: "frame",
+            name: "Frame",
+            rect: { x: 40, y: 40, w: 160, h: 160 },
+            style: {},
+            children: [
+              { id: "snap-c1", type: "rect", name: "Child 1", rect: { x: 20, y: 20, w: 40, h: 30 }, style: {} },
+              { id: "snap-c2", type: "rect", name: "Child 2", rect: { x: 80, y: 20, w: 40, h: 30 }, style: {} },
+            ],
+          },
+        ];
+        const frameDoc = normalizePage(JSON.parse(JSON.stringify(framePage)), { repair: false });
+        const frameScreen = frameDoc.screens[0];
+        const childEdge = snapNodeRect(frameDoc, frameScreen, "snap-c1", { x: 4, y: 100, w: 40, h: 30 }, { mode: "move" });
+        assert(childEdge.rect.x === 0, "a frame child snaps to its parent frame's edge");
+        assert(
+          childEdge.guides.some((guide) => guide.kind === "alignment" && guide.orientation === "v" && guide.position === 40),
+          "the parent frame guide is in screen coordinates",
+        );
+        const childCentre = snapNodeRect(frameDoc, frameScreen, "snap-c1", { x: 57, y: 100, w: 40, h: 30 }, { mode: "move" });
+        assert(childCentre.rect.x === 60, "a frame child snaps to its parent frame's centre");
+        assert(
+          childCentre.guides.some((guide) => guide.kind === "alignment" && guide.orientation === "v" && guide.position === 120),
+          "the parent frame centre guide appears",
+        );
+
+        const stackPage = createPageDocument({ width: 300, height: 300, starter: false });
+        stackPage.screens[0].nodes = [
+          {
+            id: "snap-stack",
+            type: "stack",
+            name: "Stack",
+            rect: { x: 40, y: 40, w: 120, h: 120 },
+            style: { direction: "column", gap: 10, padding: 10, align: "start", justify: "start" },
+            children: [{ id: "snap-stack-child", type: "rect", name: "Stack child", rect: { x: 0, y: 0, w: 80, h: 30 }, style: {} }],
+          },
+        ];
+        const stackDoc = normalizePage(JSON.parse(JSON.stringify(stackPage)), { repair: false });
+        const stackScreen = stackDoc.screens[0];
+        const stackResize = snapNodeRect(stackDoc, stackScreen, "snap-stack-child", { x: 0, y: 0, w: 110, h: 30 }, { mode: "resize" });
+        assert(stackResize.rect.w === 110 && stackResize.guides.length === 0, "stack children are not snapped on resize");
+        const stackMove = snapNodeRect(stackDoc, stackScreen, "snap-stack-child", { x: 100, y: 100, w: 80, h: 30 }, { mode: "move" });
+        assert(stackMove.rect.x === 100 && stackMove.guides.length === 0, "stack children are not snapped on move");
+      });
+
+      await test("smart guides snap equal gaps and show spacing hints", () => {
+        const page = createPageDocument({ width: 300, height: 300, starter: false });
+        page.screens[0].nodes = [
+          { id: "row-1", type: "rect", name: "Row 1", rect: { x: 20, y: 40, w: 40, h: 30 }, style: {} },
+          { id: "row-2", type: "rect", name: "Row 2", rect: { x: 100, y: 40, w: 40, h: 30 }, style: {} },
+          { id: "row-4", type: "rect", name: "Row 4", rect: { x: 240, y: 40, w: 40, h: 30 }, style: {} },
+          { id: "gap-1", type: "rect", name: "Gap 1", rect: { x: 20, y: 160, w: 30, h: 30 }, style: {} },
+          { id: "gap-3", type: "rect", name: "Gap 3", rect: { x: 130, y: 160, w: 30, h: 30 }, style: {} },
+          { id: "gap-mid", type: "rect", name: "Gap mid", rect: { x: 250, y: 160, w: 30, h: 30 }, style: {} },
+        ];
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const screen = doc.screens[0];
+
+        const matched = snapNodeRect(doc, screen, "row-4", { x: 177, y: 40, w: 40, h: 30 }, { mode: "move" });
+        assert(matched.rect.x === 180, "the gap before the dragged node snaps to the existing 40 px gap");
+        const gapHints = matched.guides.filter((guide) => guide.kind === "spacing");
+        assert(
+          gapHints.some((guide) => guide.orientation === "x" && guide.value === 40 && guide.from === 140 && guide.to === 180),
+          "an equal-spacing hint marks the matched gap",
+        );
+
+        const equal = snapNodeRect(doc, screen, "gap-mid", { x: 78, y: 160, w: 30, h: 30 }, { mode: "move" });
+        assert(equal.rect.x === 75, "the node between two siblings snaps to equal gaps");
+        const equalHints = equal.guides.filter((guide) => guide.kind === "spacing" && guide.orientation === "x");
+        assert(
+          equalHints.length === 2 && equalHints.every((guide) => guide.value === 25),
+          "two equal-spacing hints show the matching gaps on both sides",
+        );
+
+        const gapPage = createPageDocument({ width: 300, height: 300, starter: false });
+        gapPage.screens[0].nodes = [
+          { id: "resize-left", type: "rect", name: "Left", rect: { x: 10, y: 80, w: 30, h: 30 }, style: {} },
+          { id: "resize-mid", type: "rect", name: "Mid", rect: { x: 60, y: 80, w: 40, h: 30 }, style: {} },
+          { id: "resize-right", type: "rect", name: "Right", rect: { x: 120, y: 80, w: 40, h: 30 }, style: {} },
+        ];
+        const gapDoc = normalizePage(JSON.parse(JSON.stringify(gapPage)), { repair: false });
+        const resizedGap = snapNodeRect(
+          gapDoc,
+          gapDoc.screens[0],
+          "resize-mid",
+          { x: 60, y: 80, w: 45, h: 30 },
+          { mode: "resize" },
+        );
+        assert(resizedGap.rect.w === 40, "resizing can snap the trailing edge to equal gaps on both sides");
+        assert(
+          resizedGap.guides.some((guide) => guide.kind === "spacing" && guide.orientation === "x" && guide.value === 20),
+          "the resize shows the equal-spacing hint",
+        );
+      });
+
+      await test("the preview draws alignment and spacing guides, and none when released", () => {
+        const page = createPageDocument({ width: 300, height: 300, starter: false });
+        page.screens[0].nodes = [
+          { id: "guide-node", type: "rect", name: "Guide node", rect: { x: 20, y: 20, w: 40, h: 30 }, style: {} },
+        ];
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const screen = doc.screens[0];
+        const board = buildScreenBoard(doc, screen, {
+          scale: 1,
+          guides: [
+            { kind: "alignment", orientation: "v", position: 120 },
+            { kind: "spacing", orientation: "x", from: 60, to: 100, at: 35, value: 40 },
+          ],
+        });
+        const line = board.querySelector(".ui-guides .ui-guide-align-v");
+        assert(line && line.dataset.position === "120", "an alignment guide is drawn at its screen position");
+        const spacing = board.querySelector(".ui-guides .ui-guide-spacing-x");
+        assert(spacing && spacing.dataset.gap === "40", "a spacing guide carries its gap");
+        assert(
+          spacing.querySelector(".ui-guide-label")?.textContent === "40",
+          "the spacing hint shows the matching gap value",
+        );
+        const clean = buildScreenBoard(doc, screen, { scale: 1, guides: [] });
+        assert(clean.querySelector(".ui-guides") === null, "no guides appear once the drag is released");
+      });
+
+      /* ------------------------------------------------------- page bundle */
+
+      await test("the zip writer builds a valid stored archive in plain JS", () => {
+        const checksum = crc32(new TextEncoder().encode("123456789"));
+        assert(checksum === 0xcbf43926, "crc32 matches the standard check value");
+        const bytes = createZip(
+          [
+            { name: "index.html", data: "<!doctype html>" },
+            { name: "notes/readme.txt", data: "héllo" },
+            { name: "pixel.bin", data: new Uint8Array([0, 1, 2, 255]) },
+          ],
+          { date: new Date("2026-01-02T03:04:06Z") },
+        );
+        const files = readStoredZip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        assert(files.size === 3, "three entries are written");
+        assert(new TextDecoder().decode(files.get("index.html")) === "<!doctype html>", "text is stored with its name");
+        assert(new TextDecoder().decode(files.get("notes/readme.txt")) === "héllo", "nested names and UTF-8 survive");
+        assert(Array.from(files.get("pixel.bin")).join(",") === "0,1,2,255", "binary bytes survive");
+      });
+
+      await test("Page bundle zips index.html, stylesheet, painted PNG, SwiftUI, .ui and README", async () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false, name: "Bundle Test" });
+        const screenId = page.screens[0].id;
+        page.screens[0].nodes.push({
+          id: "bundle-text",
+          type: "text",
+          text: "Bundled",
+          rect: { x: 24, y: 24, w: 200, h: 32 },
+          style: { color: "#00ff00", fontSize: "$size.title" },
+        });
+        applyCommand(page, {
+          op: "stroke",
+          points: [[20, 500], [360, 500]],
+          color: "#ff0000",
+          width: 20,
+        });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const bundle = await exportUiDocument(doc, "bundle", { screenId });
+        assert(bundle.extension === "zip" && bundle.blob.type === "application/zip", "a Page bundle is a zip download");
+        const bytes = new Uint8Array(await bundle.blob.arrayBuffer());
+        const files = readStoredZip(bytes.buffer);
+        assert(
+          files.has("index.html") &&
+            files.has("styles.css") &&
+            files.has("painted-layers.png") &&
+            files.has("README.md") &&
+            files.has("bundle-test.swift") &&
+            files.has("bundle-test.ui"),
+          "the zip has every file",
+        );
+        const decoder = new TextDecoder();
+        const html = decoder.decode(files.get("index.html"));
+        const css = decoder.decode(files.get("styles.css"));
+        const swift = decoder.decode(files.get("bundle-test.swift"));
+        const ui = JSON.parse(decoder.decode(files.get("bundle-test.ui")));
+        const readme = decoder.decode(files.get("README.md"));
+        const png = files.get("painted-layers.png");
+        assert(png[0] === 0x89 && png[1] === 0x50 && png[2] === 0x4e && png[3] === 0x47, "painted-layers.png is a PNG");
+        assert(
+          html.includes('<link rel="stylesheet" href="styles.css">') && !html.includes("<style>"),
+          "index.html links the separate stylesheet",
+        );
+        assert(
+          html.includes('class="screen-paint"') && html.includes("painted-layers.png") && html.includes("Bundled"),
+          "index.html references the painting and has the UI",
+        );
+        assert(!html.includes("data:image/png;base64,"), "the page painting is a separate file, not a data URL");
+        assert(
+          css.includes('url("painted-layers.png")') && !css.includes("data:image/png;base64,"),
+          "the stylesheet references painted-layers.png",
+        );
+        assert(swift.includes("import SwiftUI") && swift.includes("Bundled"), "the SwiftUI file has the UI");
+        assert(
+          ui.format === "page" && ui.strokes.length === 1 && ui.screens[0].nodes.some((node) => node.id === "bundle-text"),
+          "the .ui file is the whole page",
+        );
+        assert(
+          readme.includes("index.html") &&
+            readme.includes("bundle-test.swift") &&
+            readme.includes("bundle-test.ui") &&
+            /whole page/i.test(readme),
+          "the README explains the bundle",
+        );
+
+        const singleHtml = exportHtml(doc, { screenId });
+        assert(
+          singleHtml.includes("<style>") && singleHtml.includes("data:image/png;base64,"),
+          "single-file HTML still embeds its stylesheet and painting",
+        );
+        const singleSwift = exportSwiftUI(doc, { screenId });
+        assert(singleSwift.includes('Image(paintBase64: "'), "single-file SwiftUI still embeds the painting");
+
+        const uiOnly = await exportUiDocument(doc, "bundle", { screenId, uiOnly: true });
+        const onlyFiles = readStoredZip(new Uint8Array(await uiOnly.blob.arrayBuffer()).buffer);
+        assert(!onlyFiles.has("painted-layers.png"), "UI only leaves the painted PNG out of the zip");
+        const onlyHtml = decoder.decode(onlyFiles.get("index.html"));
+        const onlyCss = decoder.decode(onlyFiles.get("styles.css"));
+        const onlySwift = decoder.decode(onlyFiles.get("bundle-test.swift"));
+        const onlyReadme = decoder.decode(onlyFiles.get("README.md"));
+        assert(
+          !onlyHtml.includes("screen-paint") && onlyHtml.includes("Bundled"),
+          "UI-only index.html has the UI without the painting",
+        );
+        assert(
+          !onlyCss.includes("screen-paint") && !onlyCss.includes("painted-layers.png"),
+          "UI-only stylesheet has no painted layer style",
+        );
+        assert(!onlySwift.includes("painted.resizable().scaledToFit()"), "UI-only SwiftUI leaves the painting out");
+        assert(!onlyHtml.includes("data:image/png;base64,"), "UI-only HTML has no embedded painting");
+        assert(/UI only/i.test(onlyReadme), "UI-only README notes the scope");
+
+        const blank = createPageDocument({ width: 240, height: 240, starter: false, name: "Empty" });
+        const blankBundle = await exportUiDocument(blank, "bundle");
+        const blankFiles = readStoredZip(new Uint8Array(await blankBundle.blob.arrayBuffer()).buffer);
+        const blankHtml = decoder.decode(blankFiles.get("index.html"));
+        assert(
+          !blankFiles.has("painted-layers.png") && !blankHtml.includes("screen-paint"),
+          "a page with no painting has no painted PNG or screen-paint layer",
+        );
+        assert(blankFiles.has("empty.swift") && blankFiles.has("empty.ui"), "the bundle still has SwiftUI and .ui files");
       });
 
       window.__paintTests = { passed, failed };

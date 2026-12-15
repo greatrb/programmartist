@@ -4,6 +4,8 @@
 // canvas, the preview under the finger and every export all come through here,
 // so a stroke looks the same at 40% and at 400%.
 
+import { lockedUiRects } from "./ui-model.js";
+
 const imageCache = new Map();
 const stampCache = new Map();
 
@@ -649,9 +651,30 @@ export function renderDocument(doc, ctx, view, opts = {}) {
   ctx.beginPath();
   ctx.rect(0, 0, doc.canvas.width, doc.canvas.height);
   ctx.clip();
-  ctx.fillStyle = doc.canvas.background;
-  ctx.fillRect(0, 0, doc.canvas.width, doc.canvas.height);
+  if (opts.background !== false) {
+    ctx.fillStyle = doc.canvas.background;
+    ctx.fillRect(0, 0, doc.canvas.width, doc.canvas.height);
+  }
   ctx.restore();
+
+  // A page may carry a UI layout under its paint: the studio passes a function
+  // that draws the active screen here, beneath every stroke and layer.
+  if (typeof opts.underlay === "function") {
+    ctx.save();
+    ctx.setTransform(view.s, 0, 0, view.s, view.ox, view.oy);
+    ctx.beginPath();
+    ctx.rect(0, 0, doc.canvas.width, doc.canvas.height);
+    ctx.clip();
+    try {
+      opts.underlay(ctx, doc);
+    } catch (error) {
+      console.warn("Paint could not draw the UI layout:", error.message);
+    }
+    ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
 
   const bounds = {
     x0: -view.ox / view.s,
@@ -675,9 +698,22 @@ export function renderDocument(doc, ctx, view, opts = {}) {
   const boundsCache = new WeakMap();
   const scratch = scratchFor(width, height);
   const layerCtx = scratch.getContext("2d");
+  const lockRects =
+    opts.lockedRects !== undefined
+      ? opts.lockedRects
+      : opts.applyUiLocks === false || opts.onlyLayerId
+        ? []
+        : lockedUiRects(doc);
 
   for (const layer of doc.layers) {
-    if (!layer.visible || layer.opacity <= 0) continue;
+    if (opts.skipClipped && layer.clip) continue;
+    if (opts.onlyLayerId) {
+      // One layer alone (a UI image using a painted layer as its source):
+      // it still draws when the layer is hidden in Paint, as long as it has opacity.
+      if (layer.id !== opts.onlyLayerId || layer.opacity <= 0) continue;
+    } else if (!layer.visible || layer.opacity <= 0) {
+      continue;
+    }
     const extra = extraByLayer.get(layer.id) || [];
     const items = (groups.get(layer.id) || []).concat(extra);
     if (!items.length) continue;
@@ -691,11 +727,32 @@ export function renderDocument(doc, ctx, view, opts = {}) {
     layerCtx.beginPath();
     layerCtx.rect(0, 0, doc.canvas.width, doc.canvas.height);
     layerCtx.clip();
+    if (layer.clip) {
+      layerCtx.beginPath();
+      layerCtx.rect(layer.clip.x, layer.clip.y, layer.clip.w, layer.clip.h);
+      layerCtx.clip();
+    }
     for (const item of items) {
       if (!itemVisible(item, bounds, boundsCache)) continue;
       drawItem(layerCtx, item);
     }
     layerCtx.restore();
+
+    if (lockRects.length) {
+      // A locked UI frame keeps paint strokes out of its composited area.
+      layerCtx.save();
+      layerCtx.setTransform(1, 0, 0, 1, 0, 0);
+      layerCtx.globalCompositeOperation = "destination-out";
+      for (const rect of lockRects) {
+        layerCtx.fillRect(
+          view.ox + rect.x * view.s,
+          view.oy + rect.y * view.s,
+          rect.w * view.s,
+          rect.h * view.s,
+        );
+      }
+      layerCtx.restore();
+    }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = layer.opacity;
@@ -726,7 +783,22 @@ export function renderLayerToCanvas(doc, layer, scale = 2) {
   ctx.beginPath();
   ctx.rect(0, 0, doc.canvas.width, doc.canvas.height);
   ctx.clip();
+  if (layer.clip) {
+    ctx.beginPath();
+    ctx.rect(layer.clip.x, layer.clip.y, layer.clip.w, layer.clip.h);
+    ctx.clip();
+  }
   for (const item of itemsOfLayer(doc, layer.id)) drawItem(ctx, item);
+  const lockRects = lockedUiRects(doc);
+  if (lockRects.length) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "destination-out";
+    for (const rect of lockRects) {
+      ctx.fillRect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale);
+    }
+    ctx.restore();
+  }
   return canvas;
 }
 

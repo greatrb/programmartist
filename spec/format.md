@@ -1,5 +1,10 @@
 # The `.paint` document — version 2
 
+> A `.paint` file can now be part of a **page**, the one document Paint and
+> Screens share. New saves from either mode write a `page` wrapper holding this
+> paint half and the UI half together; older `format: "paint"` files still open
+> and are filled in with a default UI half. See [`page.md`](page.md).
+
 A `.paint` file is a drawing, not a screenshot. It holds layers of strokes and
 placed pictures with their geometry, colour, pressure and order, and a renderer
 replays it. That is why the same file is an honest 1× PNG, a 3× PNG, a print on
@@ -131,6 +136,14 @@ why writers bump the version.
 - **eraser** — `destination-out` against its own layer only, so it never eats
   another layer or the paper.
 
+The Paint dock's **Curve** pen is an input tool, not a file-level brush: it
+samples its smooth Bézier path into ordinary pressure points and saves it as a
+`pen` stroke (`closed: true` when closed by Done or by tapping the first
+anchor), so the renderer, SVG, PDF, locks and image fills need no special case.
+The **Line**, **Rectangle** and **Ellipse** tools work the same way: their drag
+is sampled into pressure points and saved as a `pen` stroke, open for a line and
+closed for a rectangle or ellipse.
+
 ## A placed picture
 
 ```json
@@ -165,6 +178,10 @@ Guides (grid, thirds, centre and the symmetry axes) are drawn over the paper on
 the screen only. They are a way of looking, not part of the drawing, and no export
 contains them. Symmetry is a drawing aid: when it is on, a stroke and its mirrored
 copies are ordinary strokes on the same layer, and one undo puts them all away.
+Radial symmetry rotates each stroke around the page centre at 4, 6 or 8 repeats
+(including the original) and commits the rotated copies as ordinary strokes on
+the original's layer, so locks, exports and image fills treat them like any other
+stroke. Its axes are guide lines on the overlay only.
 
 ## Exports
 

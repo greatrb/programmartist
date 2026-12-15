@@ -19,34 +19,103 @@
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icon.svg" />
     <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="css/builder.css" />
+    <link rel="stylesheet" href="css/start.css" />
+    <link rel="stylesheet" href="css/presentation.css" />
   </head>
-  <body>
+  <body data-mode="paint">
     <header class="topbar">
-      <button class="icon-btn" id="btn-menu" type="button" aria-label="Document menu">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
-      </button>
-      <div class="brand" aria-hidden="true">
-        <span class="seal">P</span>
-        <span class="wordmark">Paint</span>
+      <div class="topbar-pane" id="pane-paint">
+        <button class="icon-btn" id="btn-menu" type="button" aria-label="Document menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
+        </button>
+        <div class="brand" aria-hidden="true">
+          <span class="seal">P</span>
+          <span class="wordmark">Paint</span>
+        </div>
+        <div class="doc-block">
+          <span class="doc-name" id="doc-name">Untitled</span>
+          <span class="doc-meta" id="doc-meta">—</span>
+          <span class="presence-line" id="paint-presence" hidden></span>
+        </div>
+        <div class="mode-switch" role="tablist" aria-label="Mode">
+          <button type="button" data-mode="paint" class="is-on" aria-label="Paint" title="Paint">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4.5 20.5c0-3.5 1.8-6.5 4.4-9.4l6.9 6.9c-2.9 2.6-5.9 4.5-9.4 4.5a1.9 1.9 0 0 1-1.9-2Z" />
+              <path d="m10.4 9.8 7.3-6.3 2.8 2.8-6.3 7.3" />
+            </svg>
+          </button>
+          <button type="button" data-mode="builder" aria-label="Screens" title="Screens">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
+              <path d="M3.5 9h17" />
+              <path d="M9 9v10.5" />
+            </svg>
+          </button>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-btn" id="btn-new-page" type="button" aria-label="New" title="New page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="2" /><path d="M12 8v8M8 12h8" /></svg>
+            <span class="sr-only">New</span>
+          </button>
+          <button class="icon-btn" id="btn-undo" type="button" aria-label="Undo" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6 3.5 10.5 8 15" /><path d="M3.5 10.5H13a5.5 5.5 0 0 1 0 11h-2" /></svg>
+          </button>
+          <button class="icon-btn" id="btn-redo" type="button" aria-label="Redo" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6 4.5 4.5L16 15" /><path d="M20.5 10.5H11a5.5 5.5 0 0 0 0 11h2" /></svg>
+          </button>
+          <button class="icon-btn" id="btn-layers" type="button" aria-label="Layers">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.6L12 12.2 3.5 7.6 12 3Z" /><path d="m4 12.4 8 4.3 8-4.3" /><path d="m4 16.7 8 4.3 8-4.3" /></svg>
+            <span class="badge" id="layer-count">1</span>
+          </button>
+          <button class="icon-btn primary" id="btn-export" type="button" aria-label="Export">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V3.6" /><path d="m7.4 8.2 4.6-4.6 4.6 4.6" /><path d="M5 14v4.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V14" /></svg>
+          </button>
+        </div>
       </div>
-      <div class="doc-block">
-        <span class="doc-name" id="doc-name">Untitled</span>
-        <span class="doc-meta" id="doc-meta">—</span>
-      </div>
-      <div class="topbar-actions">
-        <button class="icon-btn" id="btn-undo" type="button" aria-label="Undo" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6 3.5 10.5 8 15" /><path d="M3.5 10.5H13a5.5 5.5 0 0 1 0 11h-2" /></svg>
+      <div class="topbar-pane" id="pane-builder" hidden>
+        <button class="icon-btn" id="ui-btn-menu" type="button" aria-label="Document menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
         </button>
-        <button class="icon-btn" id="btn-redo" type="button" aria-label="Redo" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6 4.5 4.5L16 15" /><path d="M20.5 10.5H11a5.5 5.5 0 0 0 0 11h2" /></svg>
-        </button>
-        <button class="icon-btn" id="btn-layers" type="button" aria-label="Layers">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.6L12 12.2 3.5 7.6 12 3Z" /><path d="m4 12.4 8 4.3 8-4.3" /><path d="m4 16.7 8 4.3 8-4.3" /></svg>
-          <span class="badge" id="layer-count">1</span>
-        </button>
-        <button class="icon-btn primary" id="btn-export" type="button" aria-label="Export">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V3.6" /><path d="m7.4 8.2 4.6-4.6 4.6 4.6" /><path d="M5 14v4.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V14" /></svg>
-        </button>
+        <div class="brand" aria-hidden="true">
+          <span class="seal ui-seal">S</span>
+          <span class="wordmark">Screens</span>
+        </div>
+        <div class="doc-block">
+          <span class="doc-name" id="ui-doc-name">Untitled</span>
+          <span class="doc-meta" id="ui-doc-meta">—</span>
+          <span class="presence-line" id="ui-presence" hidden></span>
+        </div>
+        <div class="mode-switch" role="tablist" aria-label="Mode">
+          <button type="button" data-mode="paint" aria-label="Paint" title="Paint">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4.5 20.5c0-3.5 1.8-6.5 4.4-9.4l6.9 6.9c-2.9 2.6-5.9 4.5-9.4 4.5a1.9 1.9 0 0 1-1.9-2Z" />
+              <path d="m10.4 9.8 7.3-6.3 2.8 2.8-6.3 7.3" />
+            </svg>
+          </button>
+          <button type="button" data-mode="builder" class="is-on" aria-label="Screens" title="Screens">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
+              <path d="M3.5 9h17" />
+              <path d="M9 9v10.5" />
+            </svg>
+          </button>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-btn" id="ui-btn-new-page" type="button" aria-label="New" title="New page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="2" /><path d="M12 8v8M8 12h8" /></svg>
+            <span class="sr-only">New</span>
+          </button>
+          <button class="icon-btn" id="ui-btn-undo" type="button" aria-label="Undo" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6 3.5 10.5 8 15" /><path d="M3.5 10.5H13a5.5 5.5 0 0 1 0 11h-2" /></svg>
+          </button>
+          <button class="icon-btn" id="ui-btn-redo" type="button" aria-label="Redo" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6 4.5 4.5L16 15" /><path d="M20.5 10.5H11a5.5 5.5 0 0 0 0 11h2" /></svg>
+          </button>
+          <button class="icon-btn primary" id="ui-btn-export" type="button" aria-label="Export">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V3.6" /><path d="m7.4 8.2 4.6-4.6 4.6 4.6" /><path d="M5 14v4.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V14" /></svg>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -55,7 +124,20 @@
       <canvas id="overlay" aria-label="Draw here"></canvas>
     </main>
 
-    <footer class="dock">
+    <div class="return-bar" id="return-bar" hidden>
+      <span class="return-text" id="return-text">Painting into an image node</span>
+      <button class="btn small accent" id="btn-return-builder" type="button">Return to Screens</button>
+    </div>
+
+    <div class="curve-bar" id="curve-bar" hidden>
+      <span class="curve-hint" id="curve-hint">Tap to place points · drag from a point for handles</span>
+      <div class="curve-actions">
+        <button class="btn small ghost" id="curve-cancel" type="button">Cancel</button>
+        <button class="btn small accent" id="curve-done" type="button">Done</button>
+      </div>
+    </div>
+
+    <footer class="dock paint-dock">
       <div class="brush-row" id="brush-row" role="toolbar" aria-label="Brushes"></div>
       <div class="control-row">
         <label class="pill">
@@ -75,6 +157,29 @@
         </button>
       </div>
     </footer>
+
+    <main class="builder" id="builder" hidden>
+      <div class="builder-stage" id="builder-stage">
+        <div class="builder-board" id="builder-board"></div>
+      </div>
+      <div class="builder-selbar" id="builder-selbar" hidden>
+        <span class="sel-name" id="ui-sel-name">—</span>
+        <div class="sel-actions">
+          <button class="btn small" id="ui-sel-edit" type="button">Edit</button>
+          <button class="btn small ghost" id="ui-sel-dupe" type="button">Duplicate</button>
+          <button class="btn small ghost danger" id="ui-sel-delete" type="button">Delete</button>
+        </div>
+      </div>
+      <footer class="dock builder-dock">
+        <div class="node-row" id="node-row" role="toolbar" aria-label="Add nodes and tools"></div>
+      </footer>
+    </main>
+
+    <button class="quick-visibility" id="btn-quick-visibility" type="button" aria-pressed="true" aria-label="Hide UI layout" title="Hide the UI layout in Paint">
+      <svg class="qv-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></svg>
+      <svg class="qv-eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.6 19.6 20" /><path d="M9.6 6.2A9.6 9.6 0 0 1 12 5.8c6 0 9.5 6.2 9.5 6.2a17 17 0 0 1-2.8 3.4" /><path d="M6.4 8.3A16.6 16.6 0 0 0 2.5 12S6 18.2 12 18.2a9.4 9.4 0 0 0 3.4-.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
+      <span class="quick-visibility-label" id="quick-visibility-label">UI</span>
+    </button>
 
     <div class="scrim" id="scrim" hidden></div>
 
@@ -100,16 +205,28 @@
       </div>
       <div class="menu-list">
         <button class="menu-row" id="btn-open-doc" type="button">
-          <span>Open a .paint file…</span><span class="menu-note">replaces this drawing</span>
+          <span>Open a page, .paint or .ui…</span><span class="menu-note">replaces this page</span>
         </button>
         <button class="menu-row" id="btn-save-doc" type="button">
-          <span>Save .paint</span><span class="menu-note">download</span>
+          <span>Save .paint</span><span class="menu-note">the whole page · download</span>
+        </button>
+        <button class="menu-row" id="btn-history" type="button">
+          <span>History…</span><span class="menu-note">snapshots</span>
+        </button>
+        <button class="menu-row" id="btn-page-size" type="button">
+          <span>Page size…</span><span class="menu-note" id="page-size-note">—</span>
         </button>
         <button class="menu-row" id="btn-fit" type="button">
           <span>Fit to screen</span><span class="menu-note">⌘0</span>
         </button>
         <button class="menu-row" id="btn-guides" type="button">
           <span>Guides…</span><span class="menu-note">grid, symmetry</span>
+        </button>
+        <button class="menu-row" id="btn-ui-overlay" type="button" aria-pressed="true">
+          <span>UI layout under the strokes</span><span class="menu-note" id="ui-overlay-state">shown</span>
+        </button>
+        <button class="menu-row" id="btn-present" type="button">
+          <span>Present…</span><span class="menu-note">full-screen viewer</span>
         </button>
         <button class="menu-row" id="btn-demo" type="button">
           <span>Paint the example</span><span class="menu-note">a landscape, drawn by script</span>
@@ -121,7 +238,7 @@
           <span>Run the tests</span><span class="menu-note">tests.html</span>
         </a>
       </div>
-      <input type="file" id="file-open-doc" accept=".paint,application/json,.json" hidden />
+      <input type="file" id="file-open-doc" accept=".page,.paint,.ui,application/json,.json" hidden />
     </section>
 
     <section class="sheet" id="sheet-layers" aria-hidden="true" aria-labelledby="layers-title">
@@ -131,6 +248,9 @@
         <button class="icon-btn small" data-close type="button" aria-label="Close">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
+      </div>
+      <div class="layer-section-head">
+        <span class="field-label">Paint layers</span><span class="menu-note" id="layer-page-note">Human and AI</span>
       </div>
       <div class="layer-list" id="layer-list"></div>
       <button class="btn wide" id="layer-add" type="button">Add a layer</button>
@@ -155,6 +275,97 @@
           <button class="btn ghost danger" id="layer-delete" type="button">Delete layer</button>
         </div>
       </div>
+      <div class="layer-section-head">
+        <span class="field-label">Screens &amp; frames</span><span class="menu-note">UI</span>
+      </div>
+      <div class="layer-list page-layer-list" id="page-layer-list"></div>
+    </section>
+
+    <section class="sheet" id="sheet-size" aria-hidden="true" aria-labelledby="size-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="size-title">Page size</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint" id="size-summary">—</p>
+      <div class="field">
+        <span class="field-label">Sizing</span>
+        <div class="seg" id="size-mode">
+          <button type="button" data-size-mode="linked" class="is-on">Linked</button>
+          <button type="button" data-size-mode="flexible">Flexible</button>
+        </div>
+      </div>
+      <div id="size-linked-fields">
+        <div class="field-label size-group-label">Page size — Paint and every screen</div>
+        <div class="ui-grid">
+          <label class="field">
+            <span class="field-label">Width (px)</span>
+            <input class="text-input" id="size-width" type="number" min="120" max="2400" step="1" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span class="field-label">Height (px)</span>
+            <input class="text-input" id="size-height" type="number" min="120" max="2400" step="1" inputmode="numeric" />
+          </label>
+        </div>
+      </div>
+      <div id="size-flexible-fields" hidden>
+        <div class="field-label size-group-label">Paint canvas</div>
+        <div class="ui-grid">
+          <label class="field">
+            <span class="field-label">Width (px)</span>
+            <input class="text-input" id="size-paint-width" type="number" min="64" max="8192" step="1" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span class="field-label">Height (px)</span>
+            <input class="text-input" id="size-paint-height" type="number" min="64" max="8192" step="1" inputmode="numeric" />
+          </label>
+        </div>
+        <div class="field-label size-group-label" id="size-screen-label">Active screen</div>
+        <div class="ui-grid">
+          <label class="field">
+            <span class="field-label">Width (px)</span>
+            <input class="text-input" id="size-screen-width" type="number" min="120" max="2400" step="1" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span class="field-label">Height (px)</span>
+            <input class="text-input" id="size-screen-height" type="number" min="120" max="2400" step="1" inputmode="numeric" />
+          </label>
+        </div>
+        <div class="button-row size-match-row">
+          <button class="btn small ghost" id="size-match-paint" type="button">Match Paint to screen</button>
+          <button class="btn small ghost" id="size-match-screen" type="button">Match screen to Paint</button>
+        </div>
+      </div>
+      <div class="field size-scale-field">
+        <span class="field-label">When resizing</span>
+        <div class="seg" id="size-scale">
+          <button type="button" data-scale="scale" class="is-on">Scale contents</button>
+          <button type="button" data-scale="crop">Keep 1:1</button>
+        </div>
+      </div>
+      <p class="hint">Linked keeps Paint and every screen at exactly the same pixel size and orientation. Flexible lets Paint and screens have their own sizes and fits the painting to each screen in previews and exports. Keep 1:1 leaves existing strokes and nodes where they are when the frame resizes.</p>
+    </section>
+
+    <section class="sheet tall" id="sheet-history" aria-hidden="true" aria-labelledby="history-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="history-title">History</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint">Snapshots keep the whole page — painting and screens — on this device. Saving one never touches your undo history; restoring one is a single undo step.</p>
+      <label class="field">
+        <span class="field-label">Snapshot name</span>
+        <input class="text-input" id="snapshot-name" maxlength="80" placeholder="Before the rewrite" autocomplete="off" spellcheck="false" />
+      </label>
+      <button class="btn wide accent" id="snapshot-save" type="button">Save snapshot</button>
+      <div class="field-row log-head">
+        <span class="field-label" id="history-count">0 of 10 snapshots</span>
+      </div>
+      <div class="history-list" id="history-list"></div>
     </section>
 
     <section class="sheet" id="sheet-export" aria-hidden="true" aria-labelledby="export-title">
@@ -178,6 +389,10 @@
         </button>
       </div>
       <div class="palette" id="palette"></div>
+      <div class="field">
+        <span class="field-label">Recent</span>
+        <div class="palette recent-colors" id="recent-colors" role="group" aria-label="Recent colours"></div>
+      </div>
       <label class="field row-field">
         <span class="field-label">Custom colour</span>
         <input type="color" id="custom-color" value="#1b1a18" />
@@ -193,7 +408,7 @@
           <button type="button" data-pressure="firm">Firm</button>
         </div>
       </div>
-      <p class="hint">Pen, marker, pencil, chalk, watercolour and airbrush use this colour. The eraser ignores it and takes pixels away instead.</p>
+      <p class="hint">Every brush and shape tool uses this colour. The eraser ignores it and takes pixels away instead.</p>
     </section>
 
     <section class="sheet" id="sheet-guides" aria-hidden="true" aria-labelledby="guides-title">
@@ -226,9 +441,18 @@
           <button type="button" data-symmetry="vertical">Vertical</button>
           <button type="button" data-symmetry="horizontal">Horizontal</button>
           <button type="button" data-symmetry="both">Both</button>
+          <button type="button" data-symmetry="radial">Radial</button>
         </div>
       </div>
-      <p class="hint">Symmetry mirrors every stroke as you draw it; the copies are on the same layer and undo with it. Guides are never exported.</p>
+      <div class="field">
+        <span class="field-label">Radial repeats</span>
+        <div class="seg" id="guide-repeats">
+          <button type="button" data-repeats="4">4</button>
+          <button type="button" data-repeats="6">6</button>
+          <button type="button" data-repeats="8">8</button>
+        </div>
+      </div>
+      <p class="hint">Symmetry mirrors or repeats every stroke around the page centre as you draw it; the copies are on the same layer and undo with it. Guides are never exported.</p>
     </section>
 
     <section class="sheet tall" id="sheet-ai" aria-hidden="true" aria-labelledby="ai-title">
@@ -286,11 +510,11 @@
       </div>
 
       <div class="tab-panel" id="panel-import" hidden>
-        <p class="hint">Drop a .paint document to open it, or a command script to replay it stroke by stroke. A script is <span class="mono">{ "commands": [ … ] }</span>.</p>
+        <p class="hint">Drop a page, .paint or .ui document to open it, or a command script to replay it stroke by stroke. A script is <span class="mono">{ "commands": [ … ] }</span>.</p>
         <div class="button-row">
           <button class="btn ghost" id="btn-choose-script" type="button">Choose a file…</button>
         </div>
-        <input type="file" id="import-file" accept=".paint,.json,application/json" hidden />
+        <input type="file" id="import-file" accept=".page,.paint,.ui,.json,application/json" hidden />
         <label class="field">
           <span class="field-label">…or paste it</span>
           <textarea class="text-input mono small-text" id="import-text" rows="5" spellcheck="false" placeholder='{ "commands": [ { "op": "stroke", "points": [[200,300],[600,500]] } ] }'></textarea>
@@ -311,6 +535,258 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <div class="scrim" id="ui-scrim" hidden></div>
+
+    <section class="sheet ui-sheet tall" id="sheet-ui-menu" aria-hidden="true" aria-labelledby="ui-menu-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-menu-title">Document</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <label class="field">
+        <span class="field-label">Name</span>
+        <input class="text-input" id="ui-doc-name-input" maxlength="80" placeholder="Untitled" autocomplete="off" spellcheck="false" />
+      </label>
+      <div class="field">
+        <span class="field-label">New screen</span>
+        <div class="seg" id="ui-new-screen">
+          <button type="button" data-device="phone">Phone</button>
+          <button type="button" data-device="tablet">Tablet</button>
+          <button type="button" data-device="desktop">Desktop</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">Screens</span>
+        <div class="ui-tree" id="ui-screen-list"></div>
+      </div>
+      <div class="field" id="ui-paint-page-field">
+        <span class="field-label">Paint page for this screen</span>
+        <select class="select" id="ui-paint-page-select"></select>
+        <button class="btn wide" id="ui-paint-page-new" type="button">Give this screen its own paint page</button>
+        <button class="btn wide ghost" id="ui-paint-page-blank" type="button">Start a blank paint page</button>
+        <p class="hint tight" id="ui-paint-page-note">Each screen can reuse the shared painting or another screen's paint page, or have its own.</p>
+      </div>
+      <div class="field">
+        <span class="field-label">Layers in this screen</span>
+        <div class="ui-tree" id="ui-layer-tree"></div>
+      </div>
+      <div class="menu-list">
+        <button class="menu-row" id="ui-btn-open-doc" type="button">
+          <span>Open a page, .paint or .ui…</span><span class="menu-note">replaces this page</span>
+        </button>
+        <button class="menu-row" id="ui-btn-save-doc" type="button">
+          <span>Save .ui</span><span class="menu-note">the whole page · download</span>
+        </button>
+        <button class="menu-row" id="ui-btn-menu-tokens" type="button">
+          <span>Tokens…</span><span class="menu-note">colour, space, radius, type</span>
+        </button>
+        <button class="menu-row" id="ui-btn-menu-history" type="button">
+          <span>History…</span><span class="menu-note">snapshots</span>
+        </button>
+        <button class="menu-row" id="ui-btn-menu-size" type="button">
+          <span>Page size…</span><span class="menu-note" id="ui-size-note">—</span>
+        </button>
+        <button class="menu-row" id="ui-btn-menu-code" type="button">
+          <span>Code handoff…</span><span class="menu-note">HTML, CSS, SwiftUI</span>
+        </button>
+        <button class="menu-row" id="ui-btn-present" type="button">
+          <span>Present…</span><span class="menu-note">full-screen viewer</span>
+        </button>
+        <a class="menu-row" href="spec/ui-format.md" target="_blank" rel="noopener">
+          <span>Format notes</span><span class="menu-note">spec/ui-format.md</span>
+        </a>
+        <a class="menu-row" href="tests.html" target="_blank" rel="noopener">
+          <span>Run the tests</span><span class="menu-note">tests.html</span>
+        </a>
+      </div>
+      <input type="file" id="ui-file-open" accept=".page,.paint,.ui,application/json,.json" hidden />
+    </section>
+
+    <section class="sheet ui-sheet tall" id="sheet-ui-inspector" aria-hidden="true" aria-labelledby="ui-inspector-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-inspector-title">Node</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div id="ui-inspector-body"></div>
+    </section>
+
+    <section class="sheet ui-sheet tall" id="sheet-ui-library" aria-hidden="true" aria-labelledby="ui-library-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-library-title">Components</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint">Pick a variant and insert it. Instances take their variant and props from here; edit them in the inspector.</p>
+      <div class="ui-lib-list" id="ui-library-list"></div>
+    </section>
+
+    <section class="sheet ui-sheet tall" id="sheet-ui-tokens" aria-hidden="true" aria-labelledby="ui-tokens-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-tokens-title">Tokens</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint">One value drives every node that references it, and the export turns tokens into CSS variables and SwiftUI constants.</p>
+      <div id="ui-tokens-body"></div>
+    </section>
+
+    <section class="sheet ui-sheet" id="sheet-ui-export" aria-hidden="true" aria-labelledby="ui-export-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-export-title">Export</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint">HTML/CSS is one self-contained page, SwiftUI is one Swift file with tokens, component views and screens, .ui is the document itself, and Page bundle is one zip with index.html, styles.css, the painted PNG, SwiftUI, .ui and a README.</p>
+      <div class="field ui-scope-field">
+        <span class="field-label">Include</span>
+        <div class="seg" id="ui-export-scope">
+          <button type="button" data-scope="page" class="is-on" aria-pressed="true">Whole page</button>
+          <button type="button" data-scope="ui" aria-pressed="false">UI only</button>
+        </div>
+      </div>
+      <div class="export-list" id="ui-export-list"></div>
+    </section>
+
+    <section class="sheet ui-sheet tall" id="sheet-ui-code" aria-hidden="true" aria-labelledby="ui-code-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-code-title">Code handoff</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="seg tabs" id="ui-code-tabs" role="tablist">
+        <button type="button" data-code="html" class="is-on">HTML</button>
+        <button type="button" data-code="css">CSS</button>
+        <button type="button" data-code="swiftui">SwiftUI</button>
+      </div>
+      <div class="field ui-scope-field">
+        <span class="field-label">Include</span>
+        <div class="seg" id="ui-code-scope">
+          <button type="button" data-scope="page" class="is-on" aria-pressed="true">Whole page</button>
+          <button type="button" data-scope="ui" aria-pressed="false">UI only</button>
+        </div>
+      </div>
+      <p class="hint">The active screen, generated from the document as it is now. Whole page embeds the painted layers behind the UI; UI only leaves the painting out. Copy it straight into a project.</p>
+      <pre class="code ui-code" id="ui-code-text"></pre>
+      <div class="button-row">
+        <button class="btn ghost" id="ui-code-copy" type="button">Copy code</button>
+        <button class="btn ghost" id="ui-code-export" type="button">Export instead</button>
+      </div>
+    </section>
+
+    <section class="sheet ui-sheet tall" id="sheet-ui-ai" aria-hidden="true" aria-labelledby="ui-ai-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-ai-title">AI</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="seg tabs" id="ui-ai-tabs" role="tablist">
+        <button type="button" data-uitab="agent" class="is-on" role="tab" aria-selected="true">Agent</button>
+        <button type="button" data-uitab="script" role="tab" aria-selected="false">Script</button>
+      </div>
+      <div class="tab-panel" id="ui-panel-agent">
+        <p class="hint">Give this to your agent. Everything it does is a command on the document: it lands on the undo stack and in the log below.</p>
+        <pre class="code" id="ui-api-reference">loading…</pre>
+        <div class="button-row">
+          <button class="btn ghost" id="ui-btn-copy-api" type="button">Copy API</button>
+          <button class="btn ghost" id="ui-btn-copy-starter" type="button">Copy starter script</button>
+        </div>
+        <div class="field-row log-head">
+          <span class="field-label">Command log</span>
+          <button class="link" id="ui-btn-clear-log" type="button">clear</button>
+        </div>
+        <div class="log-list" id="ui-log-list"></div>
+      </div>
+      <div class="tab-panel" id="ui-panel-script" hidden>
+        <p class="hint">Paste a command script — <span class="mono">{ "commands": [ … ] }</span> — and run it as one undo step.</p>
+        <label class="field">
+          <span class="field-label">Script</span>
+          <textarea class="text-input mono small-text" id="ui-script-text" rows="7" spellcheck="false" placeholder='{ "commands": [ { "op": "node", "type": "text", "text": "Hello" } ] }'></textarea>
+        </label>
+        <button class="btn wide accent" id="ui-script-run" type="button">Run the script</button>
+        <p class="hint" id="ui-script-status"></p>
+      </div>
+    </section>
+
+    <section class="start-screen" id="start-screen" role="dialog" aria-modal="true" aria-labelledby="start-title" hidden>
+      <header class="start-head">
+        <div class="start-brand">
+          <span class="seal start-seal" aria-hidden="true">P</span>
+          <h1 class="wordmark start-wordmark" id="start-title">Paint</h1>
+        </div>
+        <p class="start-tagline">One page, two tools</p>
+      </header>
+      <div class="start-scroll">
+        <div class="seg start-tabs" id="start-tabs" role="tablist" aria-label="Start a page">
+          <button type="button" role="tab" id="start-tab-sizes" data-start-tab="sizes" aria-controls="start-panel-sizes" aria-selected="true" class="is-on">Page sizes</button>
+          <button type="button" role="tab" id="start-tab-designs" data-start-tab="designs" aria-controls="start-panel-designs" aria-selected="false">Template designs</button>
+        </div>
+        <section class="start-section start-panel" id="start-panel-sizes" role="tabpanel" aria-labelledby="start-tab-sizes">
+          <div class="start-section-head">
+            <h2 class="start-section-title" id="start-templates-title">Page sizes</h2>
+            <span class="start-section-note">Blank pages</span>
+          </div>
+          <div class="start-templates" id="start-templates"></div>
+        </section>
+        <section class="start-section start-panel" id="start-panel-designs" role="tabpanel" aria-labelledby="start-tab-designs" hidden>
+          <div class="start-section-head">
+            <h2 class="start-section-title" id="start-designs-title">Template designs</h2>
+            <span class="start-section-note">Ready-made screens</span>
+          </div>
+          <div class="start-templates" id="start-designs"></div>
+        </section>
+        <section class="start-section" aria-labelledby="start-recent-title">
+          <div class="start-section-head">
+            <h2 class="start-section-title" id="start-recent-title">Recent pages</h2>
+            <span class="start-section-note">On this device</span>
+          </div>
+          <div class="start-recent" id="start-recent"></div>
+        </section>
+      </div>
+      <footer class="start-footer">
+        <input type="file" id="start-file-open" accept=".page,.paint,.ui,application/json,.json" hidden />
+        <button class="btn ghost start-action" id="start-import" type="button">Import a page…</button>
+        <button class="btn accent start-action" id="start-continue" type="button">Continue</button>
+      </footer>
+    </section>
+
+    <section class="presentation" id="presentation" role="dialog" aria-modal="true" aria-label="Presentation" hidden>
+      <header class="presentation-head">
+        <div class="presentation-brand">
+          <span class="seal presentation-seal" aria-hidden="true">P</span>
+          <span class="wordmark presentation-wordmark">Paint</span>
+          <span class="presentation-screen-name" id="presentation-screen-name"></span>
+        </div>
+        <button class="icon-btn presentation-close" id="presentation-close" type="button" aria-label="Close presentation" title="Close presentation (Esc)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </header>
+      <div class="presentation-stage" id="presentation-stage">
+        <canvas class="presentation-canvas" id="presentation-canvas" aria-label="Presented page"></canvas>
+      </div>
+      <footer class="presentation-foot">
+        <div class="presentation-pill" id="presentation-pill" role="group" aria-label="Screen navigation">
+          <button type="button" id="presentation-prev" aria-label="Previous screen">Previous</button>
+          <span class="presentation-counter" id="presentation-counter" aria-live="polite">1 of 1</span>
+          <button type="button" id="presentation-next" aria-label="Next screen">Next</button>
+        </div>
+      </footer>
     </section>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>

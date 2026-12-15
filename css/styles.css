@@ -220,6 +220,64 @@ svg {
   border: 1px solid var(--ink);
 }
 
+/* The quick eye over the stage: hides/shows the other half of the page. */
+.quick-visibility {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 62px);
+  right: 12px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--ink-2);
+  color: var(--text-soft);
+  font: 600 11px/1 var(--sans);
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+  transition: background 0.16s var(--ease), color 0.16s var(--ease), border-color 0.16s var(--ease),
+    transform 0.12s var(--ease);
+}
+
+.quick-visibility:hover {
+  color: var(--text);
+  background: var(--ink-3);
+  border-color: var(--paper);
+}
+
+.quick-visibility:active {
+  transform: scale(0.96);
+}
+
+.quick-visibility svg {
+  width: 16px;
+  height: 16px;
+}
+
+.quick-visibility .qv-eye-off {
+  display: none;
+}
+
+.quick-visibility[aria-pressed="false"] {
+  color: var(--muted);
+  background: var(--ink);
+}
+
+.quick-visibility[aria-pressed="false"] .qv-eye {
+  display: none;
+}
+
+.quick-visibility[aria-pressed="false"] .qv-eye-off {
+  display: block;
+}
+
+.quick-visibility-label {
+  pointer-events: none;
+}
+
 /* ------------------------------------------------------------------ stage */
 
 .stage {
@@ -484,6 +542,53 @@ svg {
   }
 }
 
+/* ----------------------------------------------------------------- curve */
+/* The curve pen's action bar: sits just above the paint dock while drafting. */
+
+.curve-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 12px 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--ink-2);
+  color: var(--text-soft);
+  font: 12px/1.35 var(--sans);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.curve-bar[hidden] {
+  display: none;
+}
+
+.curve-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.curve-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+body[data-mode="builder"] .curve-bar {
+  display: none !important;
+}
+
+@media (min-width: 760px) {
+  .curve-bar {
+    width: min(760px, calc(100% - 32px));
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+
 /* ------------------------------------------------------------------ sheets */
 
 .scrim {
@@ -704,6 +809,15 @@ input[type="color"] {
   width: 100%;
 }
 
+#guide-symmetry {
+  display: flex;
+  width: 100%;
+}
+
+#guide-symmetry button {
+  padding: 7px 7px;
+}
+
 /* ------------------------------------------------------------------- lists */
 
 .menu-list {
@@ -741,9 +855,73 @@ input[type="color"] {
 /* ------------------------------------------------------------------ layers */
 
 .layer-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   margin-bottom: 12px;
+}
+
+.layer-grip,
+.layer-grip-spacer {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 26px;
+}
+
+.layer-grip {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.layer-grip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.layer-grip:hover {
+  color: var(--text-soft);
+}
+
+.layer-grip.is-locked {
+  opacity: 0.28;
+  cursor: not-allowed;
+}
+
+.layer-row.is-dragging {
+  opacity: 0.45;
+}
+
+.layer-row.is-dragging .layer-grip {
+  cursor: grabbing;
+}
+
+.layer-row.is-locked .layer-name {
+  color: var(--text-soft);
+}
+
+.layer-drop-indicator {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: var(--seal);
+  box-shadow: 0 0 0 2px var(--seal-soft);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.layer-drop-indicator[hidden] {
+  display: none;
+}
+
+body.is-reordering-row {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .layer-row {
@@ -948,6 +1126,17 @@ input[type="color"] {
 .swatch-option.is-on {
   border-color: var(--seal);
   box-shadow: 0 0 0 2px var(--seal-soft), inset 0 0 0 1px rgba(0, 0, 0, 0.28);
+}
+
+.recent-colors {
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  margin-bottom: 0;
+}
+
+.recent-colors-empty {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 /* ------------------------------------------------------------------- export */

@@ -20,6 +20,7 @@ import {
   uid,
 } from "./document.js";
 import { ensureImages, renderToCanvas } from "./renderer.js";
+import { normalizePage, paintDocFor, paintPageFor } from "./page.js";
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const num = (value, fallback) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
@@ -355,12 +356,17 @@ export class ScriptPlayer {
     this.store = store;
     this.commands = normalizeScript(script);
     this.base = cloneDoc(store.doc);
+    this.screenId = store.activeScreenId || null;
     this.index = 0;
     this.errors = [];
   }
 
   get length() {
     return this.commands.length;
+  }
+
+  paintTarget(doc) {
+    return doc && doc.format === "page" ? paintPageFor(doc, this.screenId) : doc;
   }
 
   preview(index) {
@@ -370,11 +376,12 @@ export class ScriptPlayer {
     // commands would otherwise be a hundred full replays per second.
     const forward = this.cache && this.cacheIndex <= target;
     const doc = cloneDoc(forward ? this.cache : this.base);
+    const paintTarget = this.paintTarget(doc);
     let i = forward ? this.cacheIndex : 0;
     if (!forward) this.errors = [];
     for (; i < target; i += 1) {
       try {
-        applyCommand(doc, this.commands[i]);
+        applyCommand(paintTarget, this.commands[i]);
       } catch (error) {
         this.errors.push({ index: i, message: error.message });
       }
@@ -389,9 +396,10 @@ export class ScriptPlayer {
 
   keep() {
     const doc = cloneDoc(this.base);
+    const paintTarget = this.paintTarget(doc);
     for (const command of this.commands) {
       try {
-        applyCommand(doc, command);
+        applyCommand(paintTarget, command);
       } catch (error) {
         console.warn("Paint skipped a command on import:", error.message);
       }
@@ -450,7 +458,11 @@ export class PaintAgent {
     let op = "command";
     try {
       op = opOf(command);
-      const result = this.store.change((doc) => applyCommand(doc, command), { agent: true });
+      const screenId = this.store.activeScreenId;
+      const result = this.store.change((doc) => {
+        const target = doc && doc.format === "page" ? paintPageFor(doc, screenId) : doc;
+        return applyCommand(target, command);
+      }, { agent: true });
       const summary = this.describeResult(result);
       this.record(op, true, summary);
       return result;
@@ -492,7 +504,7 @@ export class PaintAgent {
     let rect = options.rect;
     if (!rect) {
       const size = await imageSize(png);
-      const doc = this.store.doc;
+      const doc = paintDocFor(this.store.doc, this.store.activeScreenId);
       const inset = 0.07;
       const maxWidth = doc.canvas.width * (1 - inset * 2);
       const maxHeight = doc.canvas.height * (1 - inset * 2);
@@ -519,7 +531,7 @@ export class PaintAgent {
       document: () => cloneDoc(agent.store.doc),
       log: () => agent.entries.map((entry) => ({ ...entry })),
       snapshot: async (options = {}) => {
-        const doc = agent.store.doc;
+        const doc = paintDocFor(agent.store.doc, agent.store.activeScreenId);
         await ensureImages(doc);
         const { canvas } = renderToCanvas(doc, num(options.scale, 1));
         return canvas.toDataURL("image/png");
@@ -543,7 +555,8 @@ export class PaintAgent {
       },
       load: (input) => {
         try {
-          const doc = normalizeDocument(input, { repair: false });
+          // A page holds both halves; older .paint files open through the same door.
+          const doc = normalizePage(input, { repair: false });
           agent.store.setDocument(doc, { record: true });
           agent.record("load", true, `document ${doc.name}`);
           return doc;
@@ -625,7 +638,7 @@ The person can undo all of it, hide it, or lock the layer against you.`;
   }
 
   starterScript() {
-    const doc = this.store.doc;
+    const doc = paintDocFor(this.store.doc, this.store.activeScreenId);
     const width = doc.canvas.width;
     const height = doc.canvas.height;
     return `// Paint me. Run this in the browser console of the Paint preview.

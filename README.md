@@ -2,11 +2,14 @@
 
 ![Paint — one paper for two painters](docs/cover.svg)
 
-**One paper for two painters.** Draw with a finger or the Apple Pencil, drive the
-same drawing from an agent, and export it as PNG, JPEG, Print, SVG, PDF or the
-`.paint` file itself — which reopens every stroke, not a picture of them.
+**One paper for two painters, and a screen builder beside it.** Draw with a finger
+or the Apple Pencil, drive the same drawing from an agent, and export it as PNG,
+JPEG, Print, SVG, PDF or the `.paint` file itself — which reopens every stroke, not
+a picture of them. Switch to **Screens** in the top bar to build interfaces from
+frames, stacks, text, buttons, images and tokens, with reusable components and
+variants, exported as HTML/CSS and SwiftUI.
 
-**Repo:** [vindeezies-ai-fromclaude/paint](https://github.com/vindeezies-ai-fromclaude/paint) ·
+**Repo:** [greatrb/paint](https://github.com/greatrb/paint) ·
 **Live:** [paint-17lh.freemilk.app](https://paint-17lh.freemilk.app/)
 
 ## What it is
@@ -27,9 +30,11 @@ native SwiftUI port will read next.
 
 ## The example drawing
 
-A fresh paper opens onto **Mist Mountains**, a landscape drawn entirely as
-commands: washes, ranges, mist, pines, a boat, birds and a red seal. Nothing on
-it is a picture — every mark is a stroke you can undo, recolour, hide or lock.
+A fresh device opens on the start screen; choose a template or a recent page to
+begin. The example is always there: **Mist Mountains**, a landscape drawn
+entirely as commands — washes, ranges, mist, pines, a boat, birds and a red
+seal. Nothing on it is a picture — every mark is a stroke you can undo,
+recolour, hide or lock.
 
 - **Draw.** One finger on the paper, or the Pencil. Two fingers pan and zoom.
   Pick watercolour from the dock and drag once; then press harder with the Pencil.
@@ -51,9 +56,13 @@ prove that.
 | | |
 | --- | --- |
 | **Brushes** | Pen, marker, pencil, chalk, watercolour and airbrush, plus an eraser that only takes away its own layer's pixels. Size, opacity and a pressure curve (Soft, Natural, Firm) are per brush. |
+| **Curve pen** | Curve in the dock places anchors by tapping and pulls symmetric Bézier handles by dragging from a point, with a live smooth preview. Tap the first point or press **Done** to close it, double-tap to finish it open, or press **Escape** / **Cancel** to discard it. The finished curve is stored as an ordinary sampled pen stroke — one undo step, same locks, exports and image fills — with the curve brush's size, opacity, colour and pressure curve. |
+| **Eyedropper** | Eyedropper in the dock picks the colour under a tap from the rendered paper — painted layers and the visible UI layout together — and sets it as the current brush colour, updating the custom colour field and showing the picked hex in a short toast. Picking changes no strokes and adds no undo step, and tapping blank paper picks the paper colour. |
+| **Recent colours** | The Brush sheet shows a Recent row of the last eight colours used to paint, selected from the palette or custom picker, or picked with the Eyedropper — newest first without duplicates. Tapping a recent swatch makes it the current colour, and the row persists across reloads on the device. |
+| **Shape tools** | Line, Rectangle and Ellipse sit beside Curve in the dock. Drag on the paper for a live brush-matched preview; release to commit one undoable sampled pen stroke — lines open, rectangles and ellipses closed — with locks, symmetry, exports and image fills applying as to any other stroke. |
 | **A finger or the Pencil** | One finger draws, two fingers pan and zoom, the Pencil varies width with pressure, and a palm that lands while the Pencil is down is ignored. The live stroke is rehearsed over a copy of the paper, so a translucent brush and the eraser look right before you lift. |
 | **Layers** | Add, hide, lock, fade, blend and delete. Each layer says who made it: Human or AI. A locked layer refuses the agent. |
-| **Guides** | A grid, thirds and the centre for alignment, and symmetry (vertical, horizontal or both) that mirrors every stroke as it is drawn. Guides are for looking and are never exported. |
+| **Guides** | A grid, thirds and the centre for alignment, and symmetry (vertical, horizontal, both, or Radial with 4, 6 or 8 repeats around the page centre) that mirrors or rotates every stroke as it is drawn. Radial copies are ordinary strokes on the same layer, undo with the original, and flow through locks, exports and image fills; the axes are guide lines on the overlay and are never exported. |
 | **Undo and redo** | Every mark, from either painter, is one step back. |
 | **Exports** | PNG at 1×, 2× or 3×; JPEG at the quality you choose; a 300 dpi print on A4, A5 or Letter; SVG with one `<path>` per stroke; a vector PDF page; the `.paint` file itself. |
 
@@ -94,6 +103,154 @@ paintAgent.shape({ kind: "ellipse", rect: { x: 390, y: 360, w: 720, h: 800 }, fi
 ```
 
 `paintAgent.describe()` is the whole contract, and the **Agent** panel copies it.
+
+## One page, two modes
+
+Paint and Screens share one page document: the painted layers, strokes and placed
+images live beside the Screens tokens, components and screens in the same JSON.
+Switching modes no longer swaps documents — every stroke and every node change
+is part of the same page, one undo stack and one autosave.
+
+- **Start screen and templates.** On a fresh device (or with no page open) a
+  full-screen start screen opens over the studio with the Paint seal, the line
+  “One page, two tools” and two tabs. **Page sizes** offers five blank page
+  templates — Blank paper, Phone screen, Desktop page, Poster and Sketchbook —
+  each creating an empty linked page at that size; **Template designs** offers
+  ready-made screens — Welcome screen (phone) and Desktop landing — built from
+  the same tokens and component kit and ready to edit. Below them are the three
+  most recent pages; phone shows one scrollable column and tablet two columns.
+  Each card has a miniature preview, name and size. The **New** button in either
+  top bar opens the start screen again, with **Import a page…** and **Continue**
+  in the footer; choosing a card creates that page, and choosing a recent page
+  opens it with the page being left kept in Recent pages.
+- **In Paint mode** the active Screens layout is drawn under the strokes, fitted
+  to the paper; **Document → UI layout under the strokes** shows or hides it.
+- **Quick visibility.** The eye button over the stage hides or shows the UI
+  layout in Paint and, in Screens, hides or shows the painted layers underneath;
+  the button's icon, label and pressed state follow the active mode and stay in
+  step with the Document menu toggle.
+- **In Screens mode** the painted layers show beneath every screen's frames, so a
+  painted illustration sits inside the interface you are building.
+- **Per-screen paint pages.** Each screen can paint on the shared page every
+  screen starts with, reuse another screen's paint page, or have its own unique
+  paint page — a copy of the painting it shows, or a blank page — chosen from
+  **Screens → Document → Paint page for this screen**. Paint mode edits the
+  active screen's paint page; the Screens board, Presentation, image fills and
+  every PNG, JPEG, Print, SVG, PDF, HTML/CSS, SwiftUI and Page bundle export
+  composite each screen over its own painting. Switching a screen back to
+  **Shared painting** leaves its old paint page available for reuse, and every
+  painting and screen binding stays in the one page document and undo stack.
+- **One history**: undo in either mode takes back the last change from either
+  mode, and one save keeps both halves.
+- **Mode-agnostic files**: opening accepts `.page`, `.paint` and `.ui` alike and
+  reads the format from the JSON. Older `.paint` and `.ui` files still open,
+  with the missing half filled in; saving from either mode writes the whole page
+  (see [`spec/page.md`](spec/page.md)).
+- **One page size**: Paint and Screens share the same pixel width and height by
+  default (Linked) — set the page to 300 × 300 in either mode and both the
+  painting and every screen are 300 × 300, in the same orientation.
+  **Document → Page size…** switches to Flexible for independent Paint/screen
+  sizes, matches one to the other, and chooses **Scale contents** or
+  **Keep 1:1** for what happens to strokes and nodes when a frame is resized.
+  Legacy pages with mismatched halves open as Flexible.
+- **Tabs stay in sync**: open the page in two tabs and committed changes appear
+  in the other without a reload (BroadcastChannel, with a storage-event
+  fallback). A small top-bar presence line counts the tabs on the page, the
+  other tab's selection shows as a read-only dashed outline, and undo stays
+  local to each tab ([`spec/page.md`](spec/page.md)).
+
+## Screens — the builder mode
+
+The same studio has a second mode, switched from the two-icon control in the top
+bar. Paint stays a drawing app; **Screens** is a screen builder for web and app
+interfaces that follows the same decision: a design is a document, not a
+screenshot.
+
+A `.ui` file holds design **tokens** (colour, spacing, radius, type size, font),
+**screens** of nodes (`frame`, `stack`, `text`, `button`, `rect`, `image`,
+`instance`) and **components** with variants. Nodes reference tokens as
+`"$color.accent"`, `"$space.md"` or `"$size.title"`; change a token and every
+screen, preview and export follows.
+
+- **Draw the layout.** Tap a node on the stage to select it, drag to move, drag
+  the corner handle to resize. The dock adds Text, Button, Stack, Frame, Rect and
+  Image; the inspector edits content, geometry, appearance, stack layout and type.
+- **Smart guides.** While dragging or resizing a top-level node or a frame child,
+  seal-red alignment guides appear and the node snaps within 6 px when its edges
+  or centre line up with another node, its parent frame or the screen edges.
+  Equal-spacing hints mark gaps that match existing gaps or sit equally on both
+  sides. Locked nodes are snap targets but never move, stack children are left to
+  their stack, guides disappear on release, and the gesture commits as one undo
+  step.
+- **Components and variants.** The starter kit ships Button (Primary, Quiet,
+  Danger), Card (Paper, Ink) and Badge (Accent, AI). Select any frame or stack and
+  **Make component** to turn it into a reusable template; insert instances from
+  **Components**, switch their variant and edit their props in the inspector, or
+  add a new variant cloned from the current one.
+- **Code handoff.** **Document → Code handoff** shows the generated HTML, CSS and
+  SwiftUI for the active screen, ready to copy.
+- **Exports.** HTML/CSS as one self-contained page (tokens as CSS custom
+  properties, stacks as flexbox), SwiftUI as one Swift file (token constants,
+  a view per component variant, a view per screen, `#Preview`), the `.ui`
+  document itself, and **Page bundle** — one zip with `index.html`,
+  `styles.css`, the painted layers as `painted-layers.png` (and one PNG per
+  paint page when screens have their own) referenced by the HTML, the SwiftUI
+  file, the `.ui` page JSON and a short README, built in plain JS with no
+  dependencies. The export sheet and handoff share a
+  **Whole page / UI only** toggle; UI only leaves the painted PNG and painting
+  styles out. Every export includes both halves of the page: PNG, JPEG,
+  Print, PDF and SVG render the painted layers with the UI screen above them
+  (SVG and PDF keep UI text and shapes vector, embedding only painted rasters),
+  HTML/CSS and SwiftUI embed the painted layers as a base64 PNG behind the UI,
+  and the handoff sheet has a **Whole page / UI only** toggle. `.paint` and
+  `.ui` saves keep the whole page.
+- **Painted image fills.** An image node — or a component instance whose
+  template holds an image — can use a painted layer as its source instead of a
+  URL: the inspector's Image section has a URL / Paint layer picker, the node
+  renders that layer's strokes clipped to its rect and fitted by its fit
+  setting, and both HTML/CSS and SwiftUI exports embed the painted image.
+  **Paint here** on an image node creates a temporary layer clipped to the
+  node's mapped rect, switches to Paint focused on it, and offers a Return to
+  Screens bar; repainting the layer updates the node live.
+- **One layers and lock model.** A single **Layers** panel (from Paint's Layers
+  button or the Layers button in the Screens dock) lists the painted layers and
+  the UI screens and frames together, each tagged Human, AI or UI with a
+  visibility eye and a lock. Locked paint layers cannot be painted, hidden,
+  deleted or replaced by Screens or agents; locked UI frames and screens cannot
+  be edited by Screens or agents and keep paint strokes out of their mapped
+  area in Paint and in the paint exports. Hidden screens and frames drop out of
+  the preview and both exports, and the panel follows the shared store across
+  modes and tabs.
+- **Reorder by dragging.** In that same Layers panel, drag painted-layer rows
+  among themselves to change paint and export stacking order, or drag screen
+  rows among themselves to change their order on the Screens board and in
+  exported sections. A seal-red drop line shows where the row will land, locked
+  rows refuse to move, and each reorder is one undo step that stays in sync
+  across modes and tabs.
+- **Present.** **Document → Present…** in either mode opens a full-screen
+  ink-black viewer over the studio: the page canvas fitted in the centre with
+  the active visible screen composited over the painted layers, the Paint seal,
+  wordmark and screen name at top left, a Close button at top right, and a
+  compact pill at the bottom with Previous, Next and an `n of m` counter. Arrow
+  keys, the pill buttons and a horizontal swipe move through visible screens
+  without changing the document, active screen or undo stack; **Esc** or
+  **Close** returns to the mode it came from, with no editor chrome, handles,
+  guides or selection outlines showing.
+- **History.** Either Document menu has **History…**: save a named snapshot of
+  the whole page (painting and UI) with a timestamp and a small combined
+  thumbnail; up to ten are kept newest first on the device. Restore replaces
+  the current page in one undoable step, and snapshots can be renamed or
+  deleted. Saving a snapshot never touches the undo stack, and snapshots
+  survive reloads.
+- **AI.** `window.uiAgent` mirrors `paintAgent`: `add`, `update`, `move`,
+  `resize`, `remove`, `duplicate`, `screen`, `token`, `component`, `variant`,
+  `insert`, `undo`, `redo`, `document`, `load`, `describe`, `schema`. Every call
+  is one undo step and appears in the command log. The Script tab runs a
+  `{ "commands": [ … ] }` script as one undo step and reports skipped commands.
+
+The contract is in [`spec/ui-format.md`](spec/ui-format.md) and
+[`spec/ui-commands.md`](spec/ui-commands.md). The `.ui` document is stored under
+its own key on the same device shelf as the painting.
 
 ## How it's built
 
@@ -165,11 +322,20 @@ npm test                  # the parser, tests.html, and the studio itself
 
 `npm test` runs `npm run syntax` first, then loads `tests.html` in headless
 Chromium, then drives the studio: an agent stroke must repaint the paper and be
-autosaved, a 50 px finger must paint, and a PDF must come out whole.
+autosaved, a 50 px finger must paint, and a PDF must come out whole. It then
+switches to Screens, adds a node through `window.uiAgent`, checks that the stage
+repaints, that the `.ui` document is autosaved under its own key, and that the
+HTML/CSS and SwiftUI exports come out of the live document.
 
 `tests.html` covers the format (v2 and the v1 migration), undo, the command
 protocol, the lock, pressure, the replay, watercolour and chalk, print, SVG, PDF,
-PNG, symmetry, render determinism and the example script.
+PNG, symmetry, render determinism and the example script — plus the `.ui` model,
+tokens, variants and instances, stack layout, every `uiAgent` command, script
+replay, both Screens exports, smart guides and snapping, rearranging layers and
+screens, the curve pen's sampling and gestures, the shape tools, radial symmetry
+repeats and rotated petal copies, per-screen paint pages and their reuse, the
+start screen page sizes and template designs, the eyedropper and recent
+colours, the Page bundle zip and Presentation mode's viewer and navigation.
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the checks on
 every push. The live site above is the FreeMilk public site: tap **Publish** in
@@ -182,14 +348,30 @@ the person who published it can see.
 | --- | --- |
 | `index.html`, `css/styles.css` | the studio: top bar, paper, brush tray, sheets |
 | `js/document.js` | the `.paint` model (v2), validation, migration, undo and redo |
+| `js/page.js` | the one-page model, shared and per-screen paint pages, legacy merge, `PageStore` for both modes |
+| `js/start-screen.js`, `js/templates.js`, `js/recents.js`, `css/start.css` | the start screen, page templates and recent pages |
+| `js/ui-underlay.js` | draws the active Screens layout under the paint strokes |
+| `js/sync.js` | cross-tab page sync, presence and remote selection |
 | `js/renderer.js` | the one replay used by the screen and every export |
-| `js/tools.js` | pointer events, brushes, guides, symmetry, pan and zoom |
+| `js/tools.js` | pointer events, brushes, curve pen, guides, symmetry, pan and zoom |
+| `js/curve.js` | the curve pen's handles and Bézier sampling into ordinary stroke points |
+| `js/shapes.js` | Line, Rectangle and Ellipse sampling into open or closed stroke points |
 | `js/export.js` | PNG, JPEG, Print, SVG, PDF, `.paint` |
 | `js/agent.js` | `window.paintAgent`, the command log, the import replay |
 | `js/demo.js` | the example drawing, as a command script |
 | `js/ai.js` | the Ask AI panel and the picture providers |
 | `js/storage.js` | the last drawing, in IndexedDB (localStorage fallback) |
-| `js/ui.js`, `js/main.js` | the chrome and the opening chord |
+| `js/ui.js`, `js/main.js` | the chrome, the mode switch and the opening chord |
+| `js/ui-model.js` | the `.ui` model, tokens, components/variants, stack layout, `UiStore` |
+| `js/ui-preview.js` | the builder preview and smart-guide layer: the same CSS mapping the HTML export uses |
+| `js/snap.js` | smart guides and snapping geometry for dragging and resizing nodes |
+| `js/ui-export.js` | HTML/CSS, SwiftUI, `.ui` and Page bundle exports |
+| `js/zip.js` | the dependency-free ZIP writer for the Page bundle |
+| `js/ui-agent.js` | `window.uiAgent` and the `.ui` command protocol |
+| `js/ui-main.js` | the Screens chrome: stage, selection, inspector, library, tokens, code handoff |
+| `js/presentation.js`, `css/presentation.css` | the full-screen Presentation viewer, its navigation and styles |
+| `css/builder.css` | the Screens mode styles, beside the printmaker's table |
+| `spec/ui-format.md`, `spec/ui-commands.md`, `spec/page.md` | the `.ui` contract, the `uiAgent` protocol and the one-page wrapper |
 | `spec/` | the format, the commands, the same schema in JSON Schema |
 | `docs/` | the cover, the architecture, and a LinkedIn draft |
 | `tests.html` | the in-browser checks |

@@ -87,8 +87,18 @@ export function seedFromId(id) {
   return typeof id === "string" && id ? hashString(id) : newSeed();
 }
 
+function normalizeClip(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const x = num(raw.x, NaN);
+  const y = num(raw.y, NaN);
+  const w = num(raw.w, NaN);
+  const h = num(raw.h, NaN);
+  if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return null;
+  return { x: round2(x), y: round2(y), w: round2(w), h: round2(h) };
+}
+
 export function createLayer(options = {}) {
-  return {
+  const layer = {
     id: str(options.id, uid("layer")),
     name: str(options.name, "Layer").slice(0, 40),
     type: options.type === "raster" ? "raster" : "vector",
@@ -98,6 +108,11 @@ export function createLayer(options = {}) {
     visible: options.visible !== false,
     locked: options.locked === true,
   };
+  // A layer may be clipped to a rectangle of the paper (the temporary layer
+  // behind "Paint here" is clipped to the image node's rect).
+  const clip = normalizeClip(options.clip);
+  if (clip) layer.clip = clip;
+  return layer;
 }
 
 export function createDocument(options = {}) {
@@ -303,6 +318,7 @@ export function normalizeDocument(input, options = {}) {
         blend: raw.blend,
         visible: raw.visible,
         locked: raw.locked,
+        clip: raw.clip,
       }),
     );
   });

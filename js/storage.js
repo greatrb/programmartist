@@ -44,14 +44,58 @@ function transaction(db, mode, work) {
 }
 
 export async function saveDocument(doc) {
+  return saveAt(KEY, doc, FALLBACK);
+}
+
+export async function loadDocument() {
+  return loadAt(KEY, FALLBACK);
+}
+
+/** Screens keeps its document beside the painting, under its own key. */
+export async function saveUiDocument(doc) {
+  return saveAt("ui", doc, "paint.ui");
+}
+
+export async function loadUiDocument() {
+  return loadAt("ui", "paint.ui");
+}
+
+/** The one page both modes edit. */
+export async function savePageDocument(doc) {
+  return saveAt("page", doc, "paint.page");
+}
+
+export async function loadPageDocument() {
+  return loadAt("page", "paint.page");
+}
+
+/** Named page snapshots kept beside the page on the device shelf. */
+export async function saveSnapshots(list) {
+  return saveAt("snapshots", list, "paint.snapshots");
+}
+
+export async function loadSnapshots() {
+  return loadAt("snapshots", "paint.snapshots");
+}
+
+/** Recent pages shown on the start screen, kept beside the current page. */
+export async function saveRecentPages(list) {
+  return saveAt("recent", list, "paint.recent");
+}
+
+export async function loadRecentPages() {
+  return loadAt("recent", "paint.recent");
+}
+
+async function saveAt(key, doc, fallbackKey) {
   try {
     const db = await openDatabase();
-    await transaction(db, "readwrite", (store) => store.put(doc, KEY));
+    await transaction(db, "readwrite", (store) => store.put(doc, key));
     db.close();
     return true;
   } catch (error) {
     try {
-      localStorage.setItem(FALLBACK, JSON.stringify(doc));
+      localStorage.setItem(fallbackKey, JSON.stringify(doc));
       return true;
     } catch (fallbackError) {
       return false;
@@ -59,17 +103,17 @@ export async function saveDocument(doc) {
   }
 }
 
-export async function loadDocument() {
+async function loadAt(key, fallbackKey) {
   try {
     const db = await openDatabase();
-    const value = await transaction(db, "readonly", (store) => store.get(KEY));
+    const value = await transaction(db, "readonly", (store) => store.get(key));
     db.close();
     if (value) return value;
   } catch (error) {
     // Falls through to localStorage.
   }
   try {
-    const raw = localStorage.getItem(FALLBACK);
+    const raw = localStorage.getItem(fallbackKey);
     return raw ? JSON.parse(raw) : null;
   } catch (error) {
     return null;

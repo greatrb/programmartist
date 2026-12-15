@@ -1,0 +1,145 @@
+/* Paint — Presentation mode.
+   A full-screen ink-black viewer over the studio, with the page canvas fitted
+   in the centre and only the header, close button and navigation pill. */
+
+.presentation {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: calc(env(safe-area-inset-top) + 16px) clamp(14px, 3vw, 28px)
+    calc(env(safe-area-inset-bottom) + 12px);
+  background: #0c0b0a;
+  color: var(--text);
+  touch-action: none;
+}
+
+.presentation[hidden] {
+  display: none;
+}
+
+.presentation-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.presentation-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.presentation-seal {
+  width: 28px;
+  height: 28px;
+  border-radius: 2px;
+  font-size: 17px;
+}
+
+.presentation-wordmark {
+  font: 500 19px/1 var(--serif);
+  letter-spacing: -0.01em;
+  color: var(--text);
+  flex: 0 0 auto;
+}
+
+.presentation-screen-name {
+  min-width: 0;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  color: var(--text-soft);
+  font: 500 13px/1.2 var(--sans);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.presentation-close {
+  flex: 0 0 auto;
+}
+
+.presentation-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px 0 10px;
+  overflow: hidden;
+}
+
+.presentation-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 2px;
+  background: var(--paper);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+
+.presentation-foot {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+}
+
+.presentation-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--ink-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.presentation-pill[hidden] {
+  display: none;
+}
+
+.presentation-pill button {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font: 600 12px/1 var(--sans);
+  color: var(--text-soft);
+  background: transparent;
+  transition: background 0.16s var(--ease), color 0.16s var(--ease);
+}
+
+.presentation-pill button:hover:not(:disabled) {
+  background: rgba(237, 230, 216, 0.08);
+  color: var(--text);
+}
+
+.presentation-pill button:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.presentation-counter {
+  padding: 0 8px;
+  font: 600 11.5px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+body.presentation-open > .topbar,
+body.presentation-open > main,
+body.presentation-open > footer,
+body.presentation-open > .quick-visibility,
+body.presentation-open > .curve-bar,
+body.presentation-open > .return-bar,
+body.presentation-open > .sheet,
+body.presentation-open > .scrim,
+body.presentation-open > .start-screen {
+  visibility: hidden;
+}
