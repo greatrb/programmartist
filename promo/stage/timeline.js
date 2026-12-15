@@ -185,9 +185,20 @@ async function buildFootage() {
       inset.onerror = () => resolve(false);
       inset.src = FOOTAGE + stills.layersSheet;
     });
-    if (!loaded) inset.remove();
+    if (!loaded) inset?.remove();
   } else {
     $("layers-inset")?.remove();
+  }
+  if (stills.screensToken) {
+    const inset = $("editor-inset");
+    const loaded = await new Promise((resolve) => {
+      inset.onload = () => resolve(true);
+      inset.onerror = () => resolve(false);
+      inset.src = FOOTAGE + stills.screensToken;
+    });
+    if (!loaded) inset?.remove();
+  } else {
+    $("editor-inset")?.remove();
   }
 
   // The composed Presentation shot opens the Screens scene, then the builder
@@ -350,26 +361,33 @@ function seek(t) {
     chip.style.transform = `scale(${s.toFixed(4)})`;
   }
 
-  // Screens scene: the composed screen over the painting, then the builder.
+  // Screens scene: the composed screen over the painting, with the Layers and
+  // editor panels popping in as tilted insets.
   applyState(
     {
-      presentationTop: [14.5, 14.72, 16.72, 16.9],
-      screensGuide: [16.82, 17.0, 18.7, 18.88],
-      screensToken: [18.78, 18.96, 1e9, 2e9],
+      presentationTop: [14.5, 14.72, 1e9, 2e9],
     },
     t,
   );
   if (stillEls.presentationTop) {
-    const s = 1 + 0.03 * ramp(t, 14.72, 16.9);
+    const s = 1 + 0.045 * ramp(t, 14.8, 20.4);
     stillEls.presentationTop.style.transform = `scale(${s.toFixed(4)})`;
   }
   const inset = $("layers-inset");
   if (inset) {
-    const p = ramp(t, 15.05, 15.5);
-    const op = fade(t, 15.05, 15.35, 19.35, 19.7);
+    const p = ramp(t, 16.85, 17.25);
+    const op = fade(t, 16.85, 17.2, 19.3, 19.65);
     inset.style.opacity = op.toFixed(4);
     const y = (1 - easeOut(p)) * 28;
     inset.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0) rotate(-3deg)`;
+  }
+  const editorInset = $("editor-inset");
+  if (editorInset) {
+    const p = ramp(t, 17.05, 17.45);
+    const op = fade(t, 17.05, 17.4, 19.35, 19.7);
+    editorInset.style.opacity = op.toFixed(4);
+    const y = (1 - easeOut(p)) * 28;
+    editorInset.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0) rotate(2.4deg)`;
   }
 
   // Handoff scene.

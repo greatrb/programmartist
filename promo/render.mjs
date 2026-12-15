@@ -379,7 +379,7 @@ async function publish(files) {
       "  programmartist-promo-30s-9x16.mp4  — 1080x1920, Shorts / Reels / TikTok",
       "  poster-16x9.jpg, poster-9x16.jpg   — key art frames from the Mist Mountains scene",
       "  programmartist-promo.srt           — caption file for uploads",
-      "  frames-16x9/, frames-9x16/         — sample frames every ~2 seconds for review",
+      "  frames-landscape/, frames-vertical/ — sample frames every ~2 seconds for review",
       "",
       "Verification:",
       ...report.filter((line) => line.startsWith("verify:") || /^(landscape|vertical):/.test(line)).map((line) => `  ${line}`),
