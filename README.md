@@ -6,6 +6,9 @@
 same drawing from an agent, and export it as PNG, JPEG, Print, SVG, PDF or the
 `.paint` file itself — which reopens every stroke, not a picture of them.
 
+**Repo:** [vindeezies-ai-fromclaude/paint](https://github.com/vindeezies-ai-fromclaude/paint) ·
+**Live:** [vindeezies-ai-fromclaude.github.io/paint](https://vindeezies-ai-fromclaude.github.io/paint/)
+
 ## What it is
 
 Paint is a drawing app for a person and an agent, built around one decision: **a
@@ -170,8 +173,8 @@ PNG, symmetry, render determinism and the example script.
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the checks on
 every push. [`.github/workflows/pages.yml`](.github/workflows/pages.yml) deploys
-the app to GitHub Pages on every push to `main`; enable it under **Settings →
-Pages → GitHub Actions**. There is no remote yet, so neither workflow has run.
+the app to GitHub Pages on every push to `main`; the live link at the top is that
+deploy. Both run on this repository.
 
 ## Where things are
 

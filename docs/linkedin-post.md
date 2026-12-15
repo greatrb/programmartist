@@ -17,8 +17,8 @@ It's a zero-build web app, with a format, a command protocol and a JSON Schema,
 and tests that replay the example drawing and check every export. Next is a
 SwiftUI app for iPhone and Mac that reads the same file.
 
-Repo: [add the GitHub link]
-Live: [add the Pages link once enabled]
+Repo: https://github.com/vindeezies-ai-fromclaude/paint
+Live: https://vindeezies-ai-fromclaude.github.io/paint/
 
 If you had a paper that both a hand and an agent could paint on, what would you
 ask the agent to draw first?
