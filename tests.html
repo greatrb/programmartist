@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Paint tests</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        padding: calc(env(safe-area-inset-top) + 24px) 18px calc(env(safe-area-inset-bottom) + 40px);
+        background: #0b0b0e;
+        color: #f2efe9;
+        font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font: 600 20px/1.2 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        letter-spacing: -0.02em;
+      }
+      p.note {
+        margin: 0 0 20px;
+        color: #928d85;
+        font: 12px/1.5 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      }
+      #results {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .pass,
+      .fail {
+        padding: 7px 10px;
+        border-radius: 8px;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+      .pass {
+        color: #b6e3b0;
+        background: rgba(111, 191, 115, 0.1);
+        border: 1px solid rgba(111, 191, 115, 0.24);
+      }
+      .fail {
+        color: #ffb4aa;
+        background: rgba(255, 122, 107, 0.12);
+        border: 1px solid rgba(255, 122, 107, 0.3);
+      }
+      #summary {
+        margin-top: 18px;
+        font: 600 14px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        color: #f3b455;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Paint tests</h1>
+    <p class="note">
+      This page runs itself: the format, the undo stack, the command protocol, the replay, the exports and the
+      renderer, against the same code the studio uses.
+    </p>
+    <div id="results"></div>
+    <div id="summary"></div>
+
+    <script type="module">
+      import { createDocument, PaintStore, normalizeDocument } from "./js/document.js";
+      import { renderToCanvas } from "./js/renderer.js";
+      import { applyCommand, normalizeScript, PaintAgent, ScriptPlayer } from "./js/agent.js";
+      import { exportDocument, exportSVG } from "./js/export.js";
+      import { mirrorPoint } from "./js/tools.js";
+      import { DEMO_HEIGHT, DEMO_LAYERS, DEMO_NAME, DEMO_WIDTH, demoCommands, demoDocument, demoScript } from "./js/demo.js";
+
+      const results = document.getElementById("results");
+      const summary = document.getElementById("summary");
+      let passed = 0;
+      let failed = 0;
+
+      function report(kind, text) {
+        const line = document.createElement("div");
+        line.className = kind;
+        line.textContent = `${kind === "pass" ? "PASS" : "FAIL"}  ${text}`;
+        results.append(line);
+      }
+
+      async function test(name, work) {
+        try {
+          await work();
+          passed += 1;
+          report("pass", name);
+        } catch (error) {
+          failed += 1;
+          report("fail", `${name} — ${error.message}`);
+          console.error(name, error);
+        }
+      }
+
+      function assert(condition, message) {
+        if (!condition) throw new Error(message);
+      }
+
+      const TINY_PNG =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+      await test("a good document becomes a clean one", () => {
+        const doc = normalizeDocument({
+          format: "paint",
+          version: 1,
+          name: "Study",
+          canvas: { width: 400, height: 300, background: "#ffffff" },
+          layers: [{ id: "ink", name: "Ink", owner: "human" }],
+          strokes: [
+            { layerId: "ink", points: [[10, 10], [20, 20, 0.5]], color: "#112233", width: 4, tool: "pen" },
+          ],
+        });
+        assert(doc.format === "paint", "the format is kept");
+        assert(doc.canvas.width === 400 && doc.canvas.height === 300, "the paper is kept");
+        assert(doc.strokes.length === 1, "one stroke is kept");
+        assert(doc.strokes[0].points[1].p === 0.5, "the pressure is kept");
+        assert(doc.strokes[0].author === "human", "the author defaults to human");
+      });
+
+      await test("something that is not a .paint document is refused", () => {
+        let threw = false;
+        try {
+          normalizeDocument({ format: "sketch" });
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "expected a refusal");
+      });
+
+      await test("a document from a newer Paint is refused", () => {
+        let message = "";
+        try {
+          normalizeDocument({ format: "paint", version: 9, canvas: {}, layers: [], strokes: [] });
+        } catch (error) {
+          message = error.message;
+        }
+        assert(message.includes("v9"), `expected a version message, got "${message}"`);
+      });
+
+      await test("a broken stroke is dropped on repair and refused without it", () => {
+        const input = {
+          format: "paint",
+          version: 1,
+          canvas: { width: 100, height: 100 },
+          strokes: [{ points: [[10, 10]] }, { points: "nope" }],
+        };
+        const doc = normalizeDocument(input);
+        assert(doc.strokes.length === 1, "the good stroke stays");
+        let threw = false;
+        try {
+          normalizeDocument(input, { repair: false });
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "strict mode refuses it");
+      });
+
+      await test("points are clamped to the paper and tools default to pen", () => {
+        const doc = normalizeDocument({
+          format: "paint",
+          version: 1,
+          canvas: { width: 100, height: 100 },
+          strokes: [{ points: [[-50, 300]] }],
+        });
+        const point = doc.strokes[0].points[0];
+        assert(point.x === 0 && point.y === 100, `got ${point.x}, ${point.y}`);
+        assert(doc.strokes[0].tool === "pen", "the tool defaults to pen");
+      });
+
+      await test("undo and redo walk the document", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        const layerId = store.doc.layers[0].id;
+        store.change((doc) => {
+          doc.strokes.push({
+            id: "s1",
+            layerId,
+            tool: "pen",
+            color: "#000000",
+            width: 3,
+            opacity: 1,
+            points: [{ x: 1, y: 1, p: 0.5 }],
+            z: 1,
+          });
+        });
+        assert(store.doc.strokes.length === 1, "the stroke landed");
+        assert(store.canUndo, "there is something to undo");
+        store.undo();
+        assert(store.doc.strokes.length === 0, "undo took it away");
+        store.redo();
+        assert(store.doc.strokes.length === 1, "redo put it back");
+      });
+
+      await test("a throw inside a change leaves the document alone", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        const before = store.doc.strokes.length;
+        let threw = false;
+        try {
+          store.change((doc) => {
+            doc.strokes.push({ points: [{ x: 1, y: 1 }] });
+            throw new Error("stop");
+          });
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "the change threw");
+        assert(store.doc.strokes.length === before, "nothing was kept");
+        assert(!store.canUndo, "no undo step was made");
+      });
+
+      await test("an agent stroke lands on an AI layer", () => {
+        const store = new PaintStore(createDocument({ width: 400, height: 400 }));
+        const result = store.change((doc) =>
+          applyCommand(doc, {
+            op: "stroke",
+            points: [
+              [40, 40],
+              [120, 90],
+              [200, 60],
+            ],
+            color: "#c73e1d",
+            width: 9,
+          }),
+        );
+        assert(result.op === "stroke", "a stroke came back");
+        const stroke = store.doc.strokes[0];
+        assert(stroke.author === "ai", "the stroke is the AI's");
+        const layer = store.doc.layers.find((item) => item.id === stroke.layerId);
+        assert(layer && layer.owner === "ai", "it landed on an AI layer");
+        assert(stroke.points.length === 3, "three points");
+      });
+
+      await test("an agent cannot draw on an unknown layer", () => {
+        const store = new PaintStore(createDocument({ width: 400, height: 400 }));
+        let threw = false;
+        try {
+          store.change((doc) =>
+            applyCommand(doc, { op: "stroke", layerId: "nope", points: [[10, 10], [20, 20]] }),
+          );
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "an unknown layer is refused");
+        assert(store.doc.strokes.length === 0, "nothing was drawn");
+      });
+
+      await test("a hidden AI layer is refused, not bypassed", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        store.change((doc) =>
+          applyCommand(doc, { op: "stroke", points: [[10, 10], [50, 50]] }),
+        );
+        const layerId = store.doc.strokes[0].layerId;
+        store.change((doc) => applyCommand(doc, { op: "updateLayer", layerId, visible: false }));
+        let threw = false;
+        try {
+          store.change((doc) =>
+            applyCommand(doc, { op: "stroke", points: [[10, 10], [60, 60]] }),
+          );
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "a hidden layer refuses the AI");
+        assert(
+          store.doc.layers.filter((layer) => layer.owner === "ai").length === 1,
+          "no second AI layer appeared",
+        );
+      });
+
+      await test("an agent shape becomes a filled closed stroke", () => {
+        const store = new PaintStore(createDocument({ width: 400, height: 400 }));
+        const result = store.change((doc) =>
+          applyCommand(doc, {
+            op: "shape",
+            kind: "rect",
+            rect: { x: 50, y: 60, w: 120, h: 80 },
+            fill: "#f3b455",
+          }),
+        );
+        assert(result.op === "shape", "a shape came back");
+        const stroke = store.doc.strokes[0];
+        assert(stroke.closed === true, "closed");
+        assert(stroke.fill === "#f3b455", "filled");
+        assert(stroke.points.length === 4, "four corners");
+        assert(stroke.width === 0, "no outline when none was asked for");
+      });
+
+      await test("an agent image lands on a raster layer", () => {
+        const store = new PaintStore(createDocument({ width: 300, height: 300 }));
+        store.change((doc) =>
+          applyCommand(doc, {
+            op: "image",
+            png: TINY_PNG,
+            rect: { x: 20, y: 30, w: 100, h: 120 },
+          }),
+        );
+        assert(store.doc.images.length === 1, "the image landed");
+        const image = store.doc.images[0];
+        const layer = store.doc.layers.find((item) => item.id === image.layerId);
+        assert(layer && layer.type === "raster" && layer.owner === "ai", "on an AI raster layer");
+        assert(image.rect.w === 100 && image.rect.h === 120, "the rect is kept");
+      });
+
+      await test("an unknown command is refused", () => {
+        let threw = false;
+        try {
+          normalizeScript({ commands: [{ op: "paint-everything" }] });
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "unknown commands do not get in");
+      });
+
+      await test("the agent API logs every command", () => {
+        const store = new PaintStore(createDocument({ width: 300, height: 300 }));
+        const agent = new PaintAgent({ store });
+        const api = agent.api;
+        const layer = api.createLayer({ name: "Study" });
+        api.stroke({ layerId: layer.layerId, points: [[20, 20], [80, 80]], color: "#2f6f8f" });
+        assert(store.doc.strokes.length === 1, "one stroke");
+        assert(agent.entries.length === 2, "two log entries");
+        assert(agent.entries[0].ok && agent.entries[1].ok, "both worked");
+        assert(agent.logText().includes("stroke"), "the log names the stroke");
+        api.undo();
+        assert(store.doc.strokes.length === 0, "undo took the stroke away");
+      });
+
+      await test("SVG is one path per stroke, in the right colour", async () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        store.change((doc) => {
+          applyCommand(doc, {
+            op: "stroke",
+            tool: "pen",
+            points: [
+              [10, 10],
+              [80, 60],
+              [150, 20],
+            ],
+            color: "#123456",
+            width: 6,
+          });
+          applyCommand(doc, {
+            op: "stroke",
+            tool: "marker",
+            points: [
+              [20, 120],
+              [160, 160],
+            ],
+            color: "#abcdef",
+            width: 24,
+          });
+        });
+        const svg = await exportSVG(store.doc);
+        assert(svg.includes("<svg"), "it is an SVG");
+        const paths = svg.match(/<path /g) || [];
+        assert(paths.length === 2, `two paths, got ${paths.length}`);
+        assert(svg.includes("#123456"), "the pen colour is kept");
+        assert(svg.includes("#abcdef"), "the marker colour is kept");
+        assert(svg.includes("Q "), "the curves are smoothed");
+      });
+
+      await test(".paint survives a round trip through JSON", () => {
+        const store = new PaintStore(createDocument({ width: 240, height: 320 }));
+        store.change((doc) => {
+          applyCommand(doc, {
+            op: "stroke",
+            points: [
+              [10, 10],
+              [120, 90],
+            ],
+            color: "#445566",
+            width: 5,
+          });
+        });
+        const text = JSON.stringify(store.doc);
+        const back = normalizeDocument(JSON.parse(text), { repair: false });
+        assert(back.strokes.length === 1, "the stroke came back");
+        assert(back.strokes[0].points.length === 2, "its points came back");
+        assert(back.name === store.doc.name, "the name came back");
+      });
+
+      await test("a script replays, scrubs and is kept with one undo", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        const player = new ScriptPlayer(store, {
+          commands: [
+            { op: "stroke", points: [[10, 10], [50, 50]], color: "#000000" },
+            { op: "stroke", points: [[60, 60], [90, 90]], color: "#000000" },
+            { op: "shape", kind: "ellipse", rect: { x: 20, y: 20, w: 60, h: 60 }, fill: "#f3b455" },
+          ],
+        });
+        player.preview(1);
+        assert(store.doc.strokes.length === 1, "one command drawn");
+        player.preview(3);
+        assert(store.doc.strokes.length === 3, "three commands drawn");
+        player.preview(0);
+        assert(store.doc.strokes.length === 0, "back to the start");
+        player.preview(3);
+        player.keep();
+        assert(store.doc.strokes.length === 3, "kept");
+        store.undo();
+        assert(store.doc.strokes.length === 0, "one undo puts the whole import back");
+      });
+
+      await test("PNG comes back as a picture", async () => {
+        const store = new PaintStore(createDocument({ width: 120, height: 120 }));
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[10, 10], [100, 100]], color: "#000000", width: 8 });
+        });
+        const result = await exportDocument(store.doc, "png", { scale: 1 });
+        assert(result.blob.type === "image/png", `got ${result.blob.type}`);
+        assert(result.blob.size > 100, "the picture has bytes");
+      });
+
+      await test("PDF is a real PDF with a page", async () => {
+        const store = new PaintStore(createDocument({ width: 120, height: 160 }));
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[10, 10], [100, 140]], color: "#334455", width: 6 });
+        });
+        const result = await exportDocument(store.doc, "pdf");
+        const text = await result.blob.text();
+        assert(text.startsWith("%PDF-1.7"), "the PDF header");
+        assert(text.includes("%%EOF"), "the PDF trailer");
+        assert(text.includes("/Type /Page"), "a page");
+        assert(!text.includes("undefined"), "no undefined leaked in");
+      });
+
+      await test("a locked layer refuses the agent, even to unlock itself", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", points: [[10, 10], [50, 50]] });
+        });
+        const layerId = store.doc.strokes[0].layerId;
+        store.change((doc) => {
+          doc.layers.find((layer) => layer.id === layerId).locked = true;
+        });
+        let updateThrew = false;
+        try {
+          store.change((doc) => applyCommand(doc, { op: "updateLayer", layerId, locked: false }));
+        } catch (error) {
+          updateThrew = true;
+        }
+        assert(updateThrew, "updateLayer is refused");
+        let deleteThrew = false;
+        try {
+          store.change((doc) => applyCommand(doc, { op: "deleteLayer", layerId }));
+        } catch (error) {
+          deleteThrew = true;
+        }
+        assert(deleteThrew, "deleteLayer is refused");
+        let strokeThrew = false;
+        try {
+          store.change((doc) => applyCommand(doc, { op: "stroke", layerId, points: [[10, 10], [60, 60]] }));
+        } catch (error) {
+          strokeThrew = true;
+        }
+        assert(strokeThrew, "stroke is refused");
+        assert(store.doc.strokes.length === 1, "nothing new was drawn");
+        assert(store.doc.layers.some((layer) => layer.id === layerId), "the layer is still there");
+      });
+
+      await test("pressure is kept, clamped and natural by default", () => {
+        const doc = normalizeDocument({
+          format: "paint",
+          version: 2,
+          canvas: { width: 100, height: 100 },
+          strokes: [
+            { points: [[10, 10]], pressure: 9 },
+            { points: [[20, 20]], pressure: 0.1 },
+            { points: [[30, 30]] },
+          ],
+        });
+        assert(doc.strokes[0].pressure === 3, `got ${doc.strokes[0].pressure}`);
+        assert(doc.strokes[1].pressure === 0.4, `got ${doc.strokes[1].pressure}`);
+        assert(doc.strokes[2].pressure === 1, `got ${doc.strokes[2].pressure}`);
+      });
+
+      await test("a v1 drawing opens as v2 with natural pressure", () => {
+        const doc = normalizeDocument({
+          format: "paint",
+          version: 1,
+          canvas: { width: 200, height: 200 },
+          strokes: [{ points: [[10, 10], [80, 80]] }],
+        });
+        assert(doc.version === 2, `version ${doc.version}`);
+        assert(doc.strokes[0].pressure === 1, "natural pressure");
+      });
+
+      await test("watercolour and chalk are brushes too", async () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        store.change((doc) => {
+          applyCommand(doc, {
+            op: "stroke",
+            tool: "watercolor",
+            points: [
+              [10, 10],
+              [100, 80],
+              [180, 50],
+            ],
+            color: "#2f6f8f",
+            width: 60,
+          });
+          applyCommand(doc, {
+            op: "stroke",
+            tool: "chalk",
+            points: [
+              [10, 120],
+              [180, 150],
+            ],
+            color: "#d9a441",
+            width: 20,
+          });
+        });
+        assert(store.doc.strokes.length === 2, "both landed");
+        assert(store.doc.strokes[0].tool === "watercolor", "watercolour kept");
+        const svg = await exportSVG(store.doc);
+        assert(svg.includes('filter="url(#soft-'), "watercolour is soft in SVG");
+        assert(svg.includes("#d9a441"), "chalk colour kept");
+      });
+
+      await test("the print is a 300 dpi A4 page", async () => {
+        const store = new PaintStore(createDocument({ width: 120, height: 160 }));
+        const result = await exportDocument(store.doc, "print", { page: "a4", dpi: 300 });
+        assert(result.blob.type === "image/png", "PNG");
+        assert(result.width === 2480, `width ${result.width}`);
+        assert(result.height === 3508, `height ${result.height}`);
+        assert(result.blob.size > 1000, "bytes");
+      });
+
+      await test("the PDF page can be A5", async () => {
+        const store = new PaintStore(createDocument({ width: 120, height: 160 }));
+        const result = await exportDocument(store.doc, "pdf", { page: "a5" });
+        const text = await result.blob.text();
+        assert(text.includes("/MediaBox [0 0 419.53 595.28]"), "A5 portrait");
+      });
+
+      await test("symmetry mirrors a point into the paper", () => {
+        const vertical = mirrorPoint({ x: 10, y: 20, p: 0.5 }, "vertical", 100, 200);
+        assert(vertical.x === 90 && vertical.y === 20, "vertical");
+        const horizontal = mirrorPoint({ x: 10, y: 20, p: 0.5 }, "horizontal", 100, 200);
+        assert(horizontal.x === 10 && horizontal.y === 180, "horizontal");
+        const both = mirrorPoint({ x: 10, y: 20, p: 0.5 }, "both", 100, 200);
+        assert(both.x === 90 && both.y === 180, "both");
+      });
+
+      await test("the same strokes render the same pixels", () => {
+        const store = new PaintStore(createDocument({ width: 80, height: 80 }));
+        store.change((doc) => {
+          applyCommand(doc, {
+            op: "stroke",
+            tool: "pencil",
+            points: [
+              [8, 8],
+              [40, 60],
+              [70, 20],
+            ],
+            color: "#223344",
+            width: 4,
+          });
+        });
+        const first = renderToCanvas(store.doc, 1).canvas;
+        const second = renderToCanvas(store.doc, 1).canvas;
+        const a = first.getContext("2d").getImageData(0, 0, first.width, first.height).data;
+        const b = second.getContext("2d").getImageData(0, 0, second.width, second.height).data;
+        assert(a.length === b.length, "the same size");
+        for (let i = 0; i < a.length; i += 1) {
+          if (a[i] !== b[i]) throw new Error(`pixel ${i} differs (${a[i]} vs ${b[i]})`);
+        }
+      });
+
+      await test("a previewed script blocks painting and undo until it is settled", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        const player = new ScriptPlayer(store, {
+          commands: [{ op: "stroke", points: [[10, 10], [50, 50]], color: "#000000" }],
+        });
+        player.preview(1);
+        assert(store.previewing === true, "the store says it is previewing");
+        let threw = false;
+        try {
+          store.change((doc) => {
+            doc.strokes.push({ points: [{ x: 1, y: 1 }] });
+          });
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "a change during a preview is refused");
+        assert(store.undo() === false, "undo is refused during a preview");
+        player.discard();
+        assert(store.previewing === false, "discarding ends the preview");
+        assert(store.doc.strokes.length === 0, "the rehearsal is gone");
+      });
+
+      await test("hiding a layer takes its strokes off the paper", () => {
+        const store = new PaintStore(createDocument({ width: 120, height: 120 }));
+        store.change((doc) => {
+          applyCommand(doc, {
+            op: "stroke",
+            points: [
+              [10, 10],
+              [110, 110],
+            ],
+            color: "#000000",
+            width: 8,
+          });
+        });
+        const layerId = store.doc.strokes[0].layerId;
+        const shown = renderToCanvas(store.doc, 1).canvas;
+        const drawn = shown.getContext("2d").getImageData(60, 60, 1, 1).data;
+        store.change((doc) => {
+          doc.layers.find((layer) => layer.id === layerId).visible = false;
+        });
+        const hidden = renderToCanvas(store.doc, 1).canvas;
+        const bare = hidden.getContext("2d").getImageData(60, 60, 1, 1).data;
+        assert(drawn.join() !== bare.join(), "the stroke was drawn where it was hidden");
+      });
+
+      await test("a locked layer is not the layer a bare clear falls back to", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        const baseId = store.doc.layers[0].id;
+        store.change((doc) => {
+          applyCommand(doc, { op: "createLayer", name: "Mine", owner: "human" });
+        });
+        const mine = store.doc.layers[store.doc.layers.length - 1].id;
+        store.change((doc) => {
+          applyCommand(doc, { op: "stroke", layerId: baseId, points: [[10, 10], [50, 50]] });
+        });
+        store.change((doc) => {
+          doc.layers.find((layer) => layer.id === mine).locked = true;
+        });
+        let threw = false;
+        try {
+          store.change((doc) => applyCommand(doc, { op: "clear" }));
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "the bare clear was refused instead of wiping a locked layer");
+        assert(store.doc.strokes.length === 1, "the stroke on the locked layer survived");
+      });
+
+      await test("a script can name the layer it draws on", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        const player = new ScriptPlayer(store, {
+          commands: [
+            { op: "createLayer", id: "layer-sky", name: "Sky", owner: "ai" },
+            { op: "stroke", layerId: "layer-sky", points: [[10, 10], [90, 90]], color: "#223344" },
+          ],
+        });
+        player.keep();
+        const layer = store.doc.layers.find((item) => item.id === "layer-sky");
+        assert(layer && layer.name === "Sky", "the layer kept the id and name it was given");
+        assert(store.doc.strokes[0].layerId === "layer-sky", "the stroke landed on it");
+        let threw = false;
+        try {
+          store.change((doc) => applyCommand(doc, { op: "createLayer", id: "layer-sky", name: "Again" }));
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw, "a second layer with the same id is refused");
+      });
+
+      await test("the example script replays into a real drawing", () => {
+        const script = demoScript();
+        const commands = normalizeScript(script);
+        assert(commands.length > 40, `${commands.length} commands`);
+        const doc = createDocument({ width: DEMO_WIDTH, height: DEMO_HEIGHT, name: DEMO_NAME });
+        const failures = [];
+        for (const command of commands) {
+          try {
+            applyCommand(doc, command);
+          } catch (error) {
+            failures.push(`${command.op}: ${error.message}`);
+          }
+        }
+        assert(!failures.length, failures.join("; "));
+        assert(doc.layers.length >= 5, `${doc.layers.length} layers`);
+        assert(doc.strokes.length >= 40, `${doc.strokes.length} strokes`);
+        const owners = new Set(doc.strokes.map((stroke) => stroke.author));
+        assert(owners.has("ai") && owners.has("human"), "both painters are in it");
+        // Each mark has to sit on the layer it names, or the Layers sheet is a lie.
+        const counts = new Map();
+        for (const stroke of doc.strokes) {
+          counts.set(stroke.layerId, (counts.get(stroke.layerId) || 0) + 1);
+        }
+        assert(counts.get(DEMO_LAYERS.ridges) > 0, "the ranges are on the Ridges layer");
+        assert(counts.get(DEMO_LAYERS.wash) > 0, "the washes are on the Wash layer");
+        assert(counts.get(DEMO_LAYERS.ink) > 20, `the hand's layer holds ${counts.get(DEMO_LAYERS.ink) || 0}`);
+        assert(counts.get(DEMO_LAYERS.mist) > 0, "the mist is on its own layer");
+        assert(counts.get(DEMO_LAYERS.seal) > 0, "the seal is on the Seal layer");
+        assert(!counts.get(doc.layers[0].id), "nothing leaks onto the empty paper layer");
+        // What the demo draws has to survive being written and read back as a file.
+        const round = normalizeDocument(JSON.parse(JSON.stringify(doc)), { repair: false });
+        assert(round.strokes.length === doc.strokes.length, "every stroke survives the file");
+      });
+
+      await test("the example is the same drawing every time", () => {
+        const first = JSON.stringify(demoCommands().map((command) => command.points || command.rect || command.name));
+        const second = JSON.stringify(demoCommands().map((command) => command.points || command.rect || command.name));
+        assert(first === second, "the seeded geometry does not drift");
+      });
+
+      await test("the demo document needs no undo to clear", () => {
+        const store = new PaintStore(createDocument({ width: 200, height: 200 }));
+        store.setDocument(demoDocument(), { record: false });
+        assert(store.canUndo === false, "opening onto the demo records nothing");
+        assert(store.doc.strokes.length > 0, "and it is painted");
+      });
+
+      window.__paintTests = { passed, failed };
+      document.body.dataset.tests = failed ? "fail" : "pass";
+      summary.textContent = `${passed} passed, ${failed} failed.`;
+      document.title = failed
+        ? `Paint tests — ${failed} failed`
+        : `Paint tests — all ${passed} passed`;
+    </script>
+  </body>
+</html>

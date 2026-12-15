@@ -1,0 +1,27 @@
+{
+  "name": "Paint",
+  "short_name": "Paint",
+  "description": "One paper for two painters: draw by hand or from an agent, then export PNG, JPEG, Print, SVG, PDF or the .paint file itself.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#12110f",
+  "theme_color": "#12110f",
+  "categories": ["graphics", "productivity", "art"],
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

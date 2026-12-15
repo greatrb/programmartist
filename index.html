@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
+    />
+    <meta name="theme-color" content="#12110f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Paint" />
+    <meta
+      name="description"
+      content="Paint: one paper for two painters. Draw with a finger or the Apple Pencil, drive it from an agent, and export PNG, JPEG, SVG, PDF or the .paint file itself."
+    />
+    <title>Paint</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon.svg" />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <button class="icon-btn" id="btn-menu" type="button" aria-label="Document menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
+      </button>
+      <div class="brand" aria-hidden="true">
+        <span class="seal">P</span>
+        <span class="wordmark">Paint</span>
+      </div>
+      <div class="doc-block">
+        <span class="doc-name" id="doc-name">Untitled</span>
+        <span class="doc-meta" id="doc-meta">—</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btn-undo" type="button" aria-label="Undo" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6 3.5 10.5 8 15" /><path d="M3.5 10.5H13a5.5 5.5 0 0 1 0 11h-2" /></svg>
+        </button>
+        <button class="icon-btn" id="btn-redo" type="button" aria-label="Redo" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6 4.5 4.5L16 15" /><path d="M20.5 10.5H11a5.5 5.5 0 0 0 0 11h2" /></svg>
+        </button>
+        <button class="icon-btn" id="btn-layers" type="button" aria-label="Layers">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.6L12 12.2 3.5 7.6 12 3Z" /><path d="m4 12.4 8 4.3 8-4.3" /><path d="m4 16.7 8 4.3 8-4.3" /></svg>
+          <span class="badge" id="layer-count">1</span>
+        </button>
+        <button class="icon-btn primary" id="btn-export" type="button" aria-label="Export">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V3.6" /><path d="m7.4 8.2 4.6-4.6 4.6 4.6" /><path d="M5 14v4.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V14" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="stage" id="stage">
+      <canvas id="paper" aria-label="The paper"></canvas>
+      <canvas id="overlay" aria-label="Draw here"></canvas>
+    </main>
+
+    <footer class="dock">
+      <div class="brush-row" id="brush-row" role="toolbar" aria-label="Brushes"></div>
+      <div class="control-row">
+        <label class="pill">
+          <svg class="pill-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="2" /><circle cx="16.5" cy="12" r="4.6" /></svg>
+          <input type="range" id="size-slider" min="1" max="160" step="1" aria-label="Brush size" />
+          <output class="pill-value" id="size-value">8</output>
+        </label>
+        <label class="pill">
+          <svg class="pill-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" stroke="none" /></svg>
+          <input type="range" id="opacity-slider" min="5" max="100" step="1" aria-label="Brush opacity" />
+          <output class="pill-value" id="opacity-value">100</output>
+        </label>
+        <button class="swatch" id="btn-color" type="button" aria-label="Colour"></button>
+        <button class="ai-btn" id="btn-ai" type="button" aria-label="AI">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" /><path d="m18.5 15.5.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z" /></svg>
+          <span>AI</span>
+        </button>
+      </div>
+    </footer>
+
+    <div class="scrim" id="scrim" hidden></div>
+
+    <section class="sheet" id="sheet-menu" aria-hidden="true" aria-labelledby="menu-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="menu-title">Document</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <label class="field">
+        <span class="field-label">Name</span>
+        <input class="text-input" id="doc-name-input" maxlength="80" placeholder="Untitled" autocomplete="off" spellcheck="false" />
+      </label>
+      <div class="field">
+        <span class="field-label">New paper</span>
+        <div class="seg" id="new-paper">
+          <button type="button" data-paper="1600x1600">Square</button>
+          <button type="button" data-paper="1500x2000">Portrait</button>
+          <button type="button" data-paper="2000x1500">Landscape</button>
+        </div>
+      </div>
+      <div class="menu-list">
+        <button class="menu-row" id="btn-open-doc" type="button">
+          <span>Open a .paint file…</span><span class="menu-note">replaces this drawing</span>
+        </button>
+        <button class="menu-row" id="btn-save-doc" type="button">
+          <span>Save .paint</span><span class="menu-note">download</span>
+        </button>
+        <button class="menu-row" id="btn-fit" type="button">
+          <span>Fit to screen</span><span class="menu-note">⌘0</span>
+        </button>
+        <button class="menu-row" id="btn-guides" type="button">
+          <span>Guides…</span><span class="menu-note">grid, symmetry</span>
+        </button>
+        <button class="menu-row" id="btn-demo" type="button">
+          <span>Paint the example</span><span class="menu-note">a landscape, drawn by script</span>
+        </button>
+        <a class="menu-row" href="spec/format.md" target="_blank" rel="noopener">
+          <span>Format notes</span><span class="menu-note">spec/format.md</span>
+        </a>
+        <a class="menu-row" href="tests.html" target="_blank" rel="noopener">
+          <span>Run the tests</span><span class="menu-note">tests.html</span>
+        </a>
+      </div>
+      <input type="file" id="file-open-doc" accept=".paint,application/json,.json" hidden />
+    </section>
+
+    <section class="sheet" id="sheet-layers" aria-hidden="true" aria-labelledby="layers-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="layers-title">Layers</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="layer-list" id="layer-list"></div>
+      <button class="btn wide" id="layer-add" type="button">Add a layer</button>
+      <div class="layer-editor" id="layer-editor">
+        <label class="field">
+          <span class="field-label">Name</span>
+          <input class="text-input" id="layer-name" maxlength="40" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="field">
+          <div class="field-row">
+            <span class="field-label">Opacity</span>
+            <span class="pill-value" id="layer-opacity-value">100%</span>
+          </div>
+          <input class="range" type="range" id="layer-opacity" min="0" max="100" step="1" />
+        </div>
+        <label class="field">
+          <span class="field-label">Blend</span>
+          <select class="select" id="layer-blend"></select>
+        </label>
+        <div class="button-row">
+          <button class="btn ghost" id="layer-lock" type="button">Lock</button>
+          <button class="btn ghost danger" id="layer-delete" type="button">Delete layer</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="sheet" id="sheet-export" aria-hidden="true" aria-labelledby="export-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="export-title">Export</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint">This drawing is strokes and layers, not pixels. SVG and PDF replay those strokes, so they stay sharp at any size; Print puts the paper on a 300 dpi page.</p>
+      <div class="export-list" id="export-list"></div>
+    </section>
+
+    <section class="sheet" id="sheet-color" aria-hidden="true" aria-labelledby="color-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="color-title">Brush</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="palette" id="palette"></div>
+      <label class="field row-field">
+        <span class="field-label">Custom colour</span>
+        <input type="color" id="custom-color" value="#1b1a18" />
+      </label>
+      <div class="field">
+        <div class="field-row">
+          <span class="field-label">Pressure</span>
+          <span class="pill-value" id="pressure-label">Natural</span>
+        </div>
+        <div class="seg" id="pressure-seg">
+          <button type="button" data-pressure="soft">Soft</button>
+          <button type="button" data-pressure="natural">Natural</button>
+          <button type="button" data-pressure="firm">Firm</button>
+        </div>
+      </div>
+      <p class="hint">Pen, marker, pencil, chalk, watercolour and airbrush use this colour. The eraser ignores it and takes pixels away instead.</p>
+    </section>
+
+    <section class="sheet" id="sheet-guides" aria-hidden="true" aria-labelledby="guides-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="guides-title">Guides</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="field">
+        <span class="field-label">Grid</span>
+        <div class="seg" id="guide-grid">
+          <button type="button" data-grid="off">Off</button>
+          <button type="button" data-grid="coarse">Coarse</button>
+          <button type="button" data-grid="fine">Fine</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">Align</span>
+        <div class="seg" id="guide-align">
+          <button type="button" data-align="thirds">Thirds</button>
+          <button type="button" data-align="center">Centre</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">Symmetry</span>
+        <div class="seg" id="guide-symmetry">
+          <button type="button" data-symmetry="none">Off</button>
+          <button type="button" data-symmetry="vertical">Vertical</button>
+          <button type="button" data-symmetry="horizontal">Horizontal</button>
+          <button type="button" data-symmetry="both">Both</button>
+        </div>
+      </div>
+      <p class="hint">Symmetry mirrors every stroke as you draw it; the copies are on the same layer and undo with it. Guides are never exported.</p>
+    </section>
+
+    <section class="sheet tall" id="sheet-ai" aria-hidden="true" aria-labelledby="ai-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ai-title">AI</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="seg tabs" id="ai-tabs" role="tablist">
+        <button type="button" data-tab="ask" role="tab" class="is-on" aria-selected="true">Ask AI</button>
+        <button type="button" data-tab="agent" role="tab">Agent</button>
+        <button type="button" data-tab="import" role="tab">Import</button>
+      </div>
+
+      <div class="tab-panel" id="panel-ask">
+        <label class="field">
+          <span class="field-label">Model</span>
+          <select class="select" id="ai-provider"></select>
+        </label>
+        <div class="field-row ai-model-row">
+          <span class="mono" id="ai-model">—</span>
+          <a class="link" id="ai-key-link" href="#" target="_blank" rel="noopener">get a key</a>
+        </div>
+        <label class="field">
+          <span class="field-label">API key</span>
+          <div class="field-row">
+            <input class="text-input mono" id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="paste your key" />
+            <button class="btn small" id="ai-key-save" type="button">Save</button>
+          </div>
+          <span class="hint tight" id="ai-key-state">Kept in this browser only.</span>
+        </label>
+        <label class="field">
+          <span class="field-label">What should it paint?</span>
+          <textarea class="text-input" id="ai-prompt" rows="3" placeholder="A koi pond at dusk, loose ink and warm washes"></textarea>
+        </label>
+        <div class="chips" id="ai-suggestions"></div>
+        <button class="btn wide accent" id="ai-generate" type="button">Paint it</button>
+        <p class="hint" id="ai-status">The picture lands on an AI raster layer, so you can hide it, lock it or undo it.</p>
+      </div>
+
+      <div class="tab-panel" id="panel-agent" hidden>
+        <p class="hint">Give this to your agent. Everything it draws is a command: it lands on the undo stack and in the log below.</p>
+        <pre class="code" id="api-reference">loading…</pre>
+        <div class="button-row">
+          <button class="btn ghost" id="btn-copy-api" type="button">Copy API</button>
+          <button class="btn ghost" id="btn-copy-starter" type="button">Copy starter script</button>
+        </div>
+        <div class="field-row log-head">
+          <span class="field-label">Command log</span>
+          <button class="link" id="btn-clear-log" type="button">clear</button>
+        </div>
+        <div class="log-list" id="log-list"></div>
+      </div>
+
+      <div class="tab-panel" id="panel-import" hidden>
+        <p class="hint">Drop a .paint document to open it, or a command script to replay it stroke by stroke. A script is <span class="mono">{ "commands": [ … ] }</span>.</p>
+        <div class="button-row">
+          <button class="btn ghost" id="btn-choose-script" type="button">Choose a file…</button>
+        </div>
+        <input type="file" id="import-file" accept=".paint,.json,application/json" hidden />
+        <label class="field">
+          <span class="field-label">…or paste it</span>
+          <textarea class="text-input mono small-text" id="import-text" rows="5" spellcheck="false" placeholder='{ "commands": [ { "op": "stroke", "points": [[200,300],[600,500]] } ] }'></textarea>
+        </label>
+        <button class="btn wide" id="btn-import-load" type="button">Load the script</button>
+        <p class="hint" id="import-status"></p>
+
+        <div class="scrubber" id="scrubber" hidden>
+          <div class="field-row">
+            <span class="field-label" id="scrub-label">0 / 0</span>
+            <span class="mono" id="scrub-note"></span>
+          </div>
+          <input class="range" type="range" id="scrub-range" min="0" max="0" value="0" step="1" />
+          <div class="button-row">
+            <button class="btn small" id="scrub-play" type="button">Play</button>
+            <button class="btn small ghost" id="scrub-discard" type="button">Discard</button>
+            <button class="btn small accent" id="scrub-keep" type="button">Keep</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script>
+      // If anything keeps Paint from starting, say it instead of showing a blank page.
+      window.addEventListener("error", (event) => {
+        const toast = document.getElementById("toast");
+        if (!toast) return;
+        toast.textContent = `Paint could not start: ${event.message || "unknown error"}`;
+        toast.classList.add("show");
+      });
+    </script>
+    <script type="module" src="js/main.js"></script>
+  </body>
+</html>

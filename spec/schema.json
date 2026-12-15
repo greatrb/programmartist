@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paint.local/spec/schema.json",
+  "title": "Paint document",
+  "description": "A drawing as layers of strokes and placed pictures. spec/format.md is the written contract. Version 1 opens as version 2.",
+  "type": "object",
+  "required": ["format", "version", "canvas", "layers", "strokes"],
+  "properties": {
+    "format": { "const": "paint" },
+    "version": { "enum": [1, 2] },
+    "name": { "type": "string", "maxLength": 80 },
+    "canvas": {
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 64, "maximum": 8192 },
+        "height": { "type": "integer", "minimum": 64, "maximum": 8192 },
+        "background": { "$ref": "#/$defs/colour" }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/layer" }
+    },
+    "strokes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/stroke" }
+    },
+    "images": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/image" }
+    }
+  },
+  "$defs": {
+    "colour": {
+      "type": "string",
+      "pattern": "^(#[0-9a-fA-F]{3,8}|rgba?\\([^)]+\\)|hsla?\\([^)]+\\)|[a-zA-Z]{3,20})$"
+    },
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "p": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "arrayPoint": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 3,
+      "items": { "type": "number" }
+    },
+    "rect": {
+      "type": "object",
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number", "exclusiveMinimum": 0 },
+        "h": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "layer": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "maxLength": 40 },
+        "type": { "enum": ["vector", "raster"] },
+        "owner": { "enum": ["human", "ai"] },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "blend": {
+          "enum": [
+            "normal",
+            "multiply",
+            "screen",
+            "overlay",
+            "darken",
+            "lighten",
+            "color-dodge",
+            "color-burn",
+            "hard-light",
+            "soft-light",
+            "difference",
+            "exclusion",
+            "hue",
+            "saturation",
+            "color",
+            "luminosity"
+          ]
+        },
+        "visible": { "type": "boolean" },
+        "locked": { "type": "boolean" }
+      }
+    },
+    "stroke": {
+      "type": "object",
+      "required": ["points"],
+      "properties": {
+        "id": { "type": "string" },
+        "layerId": { "type": "string" },
+        "tool": { "enum": ["pen", "marker", "pencil", "chalk", "watercolor", "airbrush", "eraser"] },
+        "color": { "$ref": "#/$defs/colour" },
+        "width": { "type": "number", "minimum": 0, "maximum": 400 },
+        "opacity": { "type": "number", "minimum": 0.02, "maximum": 1 },
+        "pressure": { "type": "number", "minimum": 0.4, "maximum": 3 },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [{ "$ref": "#/$defs/point" }, { "$ref": "#/$defs/arrayPoint" }]
+          }
+        },
+        "closed": { "type": "boolean" },
+        "fill": { "anyOf": [{ "$ref": "#/$defs/colour" }, { "type": "null" }] },
+        "seed": { "type": "integer", "minimum": 0 },
+        "author": { "enum": ["human", "ai"] },
+        "at": { "type": "string", "format": "date-time" },
+        "z": { "type": "number" }
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": ["png"],
+      "properties": {
+        "id": { "type": "string" },
+        "layerId": { "type": "string" },
+        "png": { "type": "string", "pattern": "^data:image/" },
+        "rect": { "$ref": "#/$defs/rect" },
+        "author": { "enum": ["human", "ai"] },
+        "at": { "type": "string", "format": "date-time" },
+        "z": { "type": "number" }
+      }
+    }
+  }
+}
