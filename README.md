@@ -7,7 +7,7 @@ same drawing from an agent, and export it as PNG, JPEG, Print, SVG, PDF or the
 `.paint` file itself — which reopens every stroke, not a picture of them.
 
 **Repo:** [vindeezies-ai-fromclaude/paint](https://github.com/vindeezies-ai-fromclaude/paint) ·
-**Live preview:** [paint-17lh--preview.freemilk.app](https://paint-17lh--preview.freemilk.app/)
+**Live:** [paint-17lh.freemilk.app](https://paint-17lh.freemilk.app/)
 
 ## What it is
 
@@ -172,11 +172,9 @@ protocol, the lock, pressure, the replay, watercolour and chalk, print, SVG, PDF
 PNG, symmetry, render determinism and the example script.
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the checks on
-every push. The live preview above is served by FreeMilk. GitHub Pages is
-optional: under the account that owns the repo, **Settings → Pages → Deploy from
-a branch → `main` / `(root)`** serves the same app at
-`https://vindeezies-ai-fromclaude.github.io/paint/`. A GitHub App cannot create
-a Pages site, which is why the deploy workflow was removed.
+every push. The live site above is the FreeMilk public site: tap **Publish** in
+Project Details to put it there; **Run** opens the private preview, which only
+the person who published it can see.
 
 ## Where things are
 
@@ -197,7 +195,6 @@ a Pages site, which is why the deploy workflow was removed.
 | `tests.html` | the in-browser checks |
 | `tools/` | the headless runner (`npm test`) and the parser check (`npm run syntax`) |
 | `.github/workflows/` | the checks on every push |
-| `.nojekyll` | Pages serves the files exactly as they are |
 
 ## Status
 
