@@ -189,6 +189,20 @@ async function buildFootage() {
   } else {
     $("layers-inset")?.remove();
   }
+
+  // The composed Presentation shot opens the Screens scene, then the builder
+  // takes over — so preload a second copy for the Screens card.
+  if (stillEls.presentation) {
+    const top = new Image();
+    top.src = stillEls.presentation.src;
+    try {
+      await top.decode();
+    } catch (error) {
+      // Already in cache from the first load.
+    }
+    $("screens-view").prepend(top);
+    stillEls.presentationTop = top;
+  }
 }
 
 await buildFootage();
@@ -336,15 +350,19 @@ function seek(t) {
     chip.style.transform = `scale(${s.toFixed(4)})`;
   }
 
-  // Screens scene.
+  // Screens scene: the composed screen over the painting, then the builder.
   applyState(
     {
-      screensPage: [14.5, 14.72, 16.72, 16.9],
-      screensGuide: [16.72, 16.9, 18.62, 18.8],
-      screensToken: [18.62, 18.8, 1e9, 2e9],
+      presentationTop: [14.5, 14.72, 16.72, 16.9],
+      screensGuide: [16.82, 17.0, 18.7, 18.88],
+      screensToken: [18.78, 18.96, 1e9, 2e9],
     },
     t,
   );
+  if (stillEls.presentationTop) {
+    const s = 1 + 0.03 * ramp(t, 14.72, 16.9);
+    stillEls.presentationTop.style.transform = `scale(${s.toFixed(4)})`;
+  }
   const inset = $("layers-inset");
   if (inset) {
     const p = ramp(t, 15.05, 15.5);

@@ -288,10 +288,10 @@ body {
   transform: scale(1.3);
   transform-origin: 50% 44%;
 }
-/* The Screens builder keeps its small phone screen at the left; lean in on it. */
+/* The Screens builder sits at the left of the stage; lean in on it a little. */
 #screens-view {
-  transform: scale(1.24);
-  transform-origin: 24% 42%;
+  transform: scale(1.1);
+  transform-origin: 26% 44%;
 }
 .viewlayer img,
 .viewlayer canvas {

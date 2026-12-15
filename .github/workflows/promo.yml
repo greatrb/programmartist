@@ -75,11 +75,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/promo
+          git add -A docs/promo
           if git diff --cached --quiet; then
             echo "docs/promo is unchanged"
           else
             git commit -m "Add rendered 30-second promo video"
-            git pull --rebase origin main
+            git pull --no-rebase --no-edit -X ours origin main
             git push
           fi
