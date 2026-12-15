@@ -9,12 +9,12 @@
     <meta name="theme-color" content="#12110f" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Paint" />
+    <meta name="apple-mobile-web-app-title" content="ProgrammArtist" />
     <meta
       name="description"
-      content="Paint: one paper for two painters. Draw with a finger or the Apple Pencil, build screens in Screens, and export PNG, JPEG, Print, SVG, PDF, Screens PDF, HTML/CSS, SwiftUI or the page itself."
+      content="ProgrammArtist: one paper for two painters. Draw in Paint, build screens in Screens, and export PNG, JPEG, Print, SVG, PDF, Screens PDF, HTML/CSS, SwiftUI or the page itself."
     />
-    <title>Paint — one paper for two painters</title>
+    <title>ProgrammArtist — one paper for two painters</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="stylesheet" href="css/styles.css" />
     <link rel="stylesheet" href="css/builder.css" />
@@ -29,9 +29,9 @@
         <button class="icon-btn topbar-menu" id="btn-menu" type="button" aria-label="Document menu">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
         </button>
-        <div class="brand" aria-label="Paint">
+        <div class="brand" aria-label="ProgrammArtist">
           <span class="seal" aria-hidden="true">P</span>
-          <span class="wordmark">Paint</span>
+          <span class="wordmark">ProgrammArtist</span>
         </div>
         <div class="doc-block">
           <span class="doc-name" id="doc-name">Untitled</span>
@@ -79,9 +79,9 @@
         <button class="icon-btn topbar-menu" id="ui-btn-menu" type="button" aria-label="Document menu">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
         </button>
-        <div class="brand" aria-label="Paint">
+        <div class="brand" aria-label="ProgrammArtist">
           <span class="seal" aria-hidden="true">P</span>
-          <span class="wordmark">Paint</span>
+          <span class="wordmark">ProgrammArtist</span>
         </div>
         <div class="doc-block">
           <span class="doc-name" id="ui-doc-name">Untitled</span>
@@ -740,7 +740,7 @@
         <div class="start-brand">
           <span class="seal start-seal" aria-hidden="true">P</span>
           <div class="start-brand-copy">
-            <h1 class="wordmark start-wordmark" id="start-title">Paint</h1>
+            <h1 class="wordmark start-wordmark" id="start-title">ProgrammArtist</h1>
             <p class="start-tagline">One paper for two painters</p>
           </div>
         </div>
@@ -784,7 +784,7 @@
       <header class="presentation-head">
         <div class="presentation-brand">
           <span class="seal presentation-seal" aria-hidden="true">P</span>
-          <span class="wordmark presentation-wordmark">Paint</span>
+          <span class="wordmark presentation-wordmark">ProgrammArtist</span>
           <span class="presentation-screen-name" id="presentation-screen-name"></span>
         </div>
         <button class="icon-btn presentation-close" id="presentation-close" type="button" aria-label="Close presentation" title="Close presentation (Esc)">
@@ -806,11 +806,11 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script>
-      // If anything keeps Paint from starting, say it instead of showing a blank page.
+      // If anything keeps ProgrammArtist from starting, say it instead of showing a blank page.
       window.addEventListener("error", (event) => {
         const toast = document.getElementById("toast");
         if (!toast) return;
-        toast.textContent = `Paint could not start: ${event.message || "unknown error"}`;
+        toast.textContent = `ProgrammArtist could not start: ${event.message || "unknown error"}`;
         toast.classList.add("show");
       });
     </script>

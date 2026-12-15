@@ -55,6 +55,7 @@ try {
       visible: Boolean(screen && !screen.hidden),
       tagline: screen ? screen.textContent.includes("One page, two tools") : false,
       seal: Boolean(screen && screen.querySelector(".start-brand .seal")),
+      wordmark: screen?.querySelector(".start-brand .wordmark")?.textContent.trim() || "",
       names: cards.map((card) => card.querySelector(".start-card-name")?.textContent || ""),
       hasSizes: cards.every((card) => /\d+ × \d+ px/.test(card.textContent)),
       previews: cards.every((card) => Boolean(card.querySelector("svg.start-thumb"))),
@@ -71,6 +72,7 @@ try {
     startState.visible &&
       startState.tagline &&
       startState.seal &&
+      startState.wordmark === "ProgrammArtist" &&
       startState.names.join(", ") === "Blank paper, Phone screen, Desktop page, Poster, Sketchbook" &&
       startState.hasSizes &&
       startState.previews &&
@@ -160,6 +162,7 @@ try {
     return {
       seal: brand?.querySelector(".seal")?.textContent.trim(),
       wordmark: brand?.querySelector(".wordmark")?.textContent.trim(),
+      title: document.title,
       modeLabels,
       quickInDock: Boolean(quick && quick.closest("#quick-slot-paint")),
       targetsOk: targets.every((item) => item.ok),
@@ -168,9 +171,10 @@ try {
     };
   });
   check(
-    "the chrome carries the Paint mark, labeled Paint/Screens modes, docked view toggle, 44px targets and AA contrast tokens",
+    "the chrome carries the ProgrammArtist mark, labeled Paint/Screens modes, docked view toggle, 44px targets and AA contrast tokens",
     brandCheck.seal === "P" &&
-      brandCheck.wordmark === "Paint" &&
+      brandCheck.wordmark === "ProgrammArtist" &&
+      /ProgrammArtist/.test(brandCheck.title) &&
       brandCheck.modeLabels.join(",") === "Paint,Screens" &&
       brandCheck.quickInDock &&
       brandCheck.targetsOk &&
@@ -432,10 +436,10 @@ try {
       quickScreens.pressedBack,
   );
   check(
-    "Screens stays under the Paint mark with a labeled mode and docked view toggle",
+    "Screens stays under the ProgrammArtist mark with a labeled mode and docked view toggle",
     quickScreens.builderChrome &&
       quickScreens.builderChrome.seal === "P" &&
-      quickScreens.builderChrome.wordmark === "Paint" &&
+      quickScreens.builderChrome.wordmark === "ProgrammArtist" &&
       quickScreens.builderChrome.inDock &&
       quickScreens.builderChrome.modeSelected === "Screens",
   );
@@ -1953,7 +1957,7 @@ try {
     presentOpen.openState.visible &&
       presentOpen.openState.open &&
       presentOpen.openState.brandSeal === "P" &&
-      presentOpen.openState.brandWordmark === "Paint" &&
+      presentOpen.openState.brandWordmark === "ProgrammArtist" &&
       presentOpen.openState.mode === "builder" &&
       presentOpen.openState.bodyClass &&
       presentOpen.openState.topbarHidden &&

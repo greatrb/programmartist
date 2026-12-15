@@ -1,7 +1,7 @@
 {
-  "name": "paint",
+  "name": "programmartist",
   "private": true,
-  "description": "Paint — one paper for two painters. The site is zero-build; this file is only for the headless checks.",
+  "description": "ProgrammArtist — one paper for two painters. The site is zero-build; this file is only for the headless checks.",
   "type": "module",
   "scripts": {
     "syntax": "node tools/syntax.mjs",

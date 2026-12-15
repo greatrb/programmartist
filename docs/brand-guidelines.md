@@ -1,10 +1,10 @@
-# Paint — brand guidelines
+# ProgrammArtist — brand guidelines
 
-Paint is one product with two modes: **Paint** for drawing and **Screens** for building interfaces on the same page. The identity is a printmaker's table: ink-black chrome, a warm sheet, letterpress labels, seal red for the hand and Prussian blue for the agent.
+ProgrammArtist is one product with two modes: **Paint** for drawing and **Screens** for building interfaces on the same page. The identity is a printmaker's table: ink-black chrome, a warm sheet, letterpress labels, seal red for the hand and Prussian blue for the agent.
 
 ## Name and voice
 
-- **Product:** Paint, always capitalised. **Modes:** Paint and Screens, both capitalised.
+- **Product:** ProgrammArtist, one word with a capital P and a capital A. **Modes:** Paint and Screens, both capitalised.
 - **Tagline:** *One paper for two painters.*
 - **Descriptor:** One page, two tools — draw in Paint, then build the screens in Screens.
 - **Voice:** quiet, precise, craft-first. Short sentences; plain verbs; print-room words like sheet, paper, ink, seal, plate and proof. No hype, no exclamation marks, no emoji.
@@ -13,10 +13,10 @@ Paint is one product with two modes: **Paint** for drawing and **Screens** for b
 ## Mark and lockup
 
 - **Seal:** a small square in seal red carrying the cream serif letter **P**. It is the product mark in the top bar, start screen, Presentation and app icon.
-- **Wordmark:** Paint set in the serif face (New York on Apple devices; Georgia fallback).
-- **Lockup:** seal followed by wordmark, 8–12px apart, optically centred. Never use an "S" seal or a "Screens" wordmark as a separate brand: Screens is a labelled mode of Paint.
+- **Wordmark:** ProgrammArtist set in the serif face (New York on Apple devices; Georgia fallback).
+- **Lockup:** seal followed by wordmark, 8–12px apart, optically centred. Never use an "S" seal or a "Screens" wordmark as a separate brand: Screens is a labelled mode of ProgrammArtist.
 - **Clear space:** at least the height of the seal's letter on every side.
-- **Minimum size:** seal 24px; seal + wordmark 120px wide.
+- **Minimum size:** seal 24px; seal + wordmark 160px wide.
 - **On busy images:** place the lockup on ink or paper, never directly on a drawing.
 
 ## Colour
@@ -62,7 +62,11 @@ Keep the drawing or screen as the only saturated colour on screen. No gradients,
 
 ## Assets and files
 
-- `icon.svg` is the source mark; `favicon.png` and `apple-touch-icon.png` are the raster installs.
+- `favicon.png` and `apple-touch-icon.png` are the installed raster marks; `icon.svg` is the flat vector source.
 - `docs/cover.svg` and `docs/architecture.svg` use the same palette and type.
-- `manifest.webmanifest` and `index.html` metadata describe Paint and both modes.
+- `manifest.webmanifest` and `index.html` metadata describe ProgrammArtist and both modes.
 - Core tokens live at the top of `css/styles.css`; update this document first when the palette, type or lockup changes.
+
+## Legacy technical names
+
+The repository and preview URLs (`greatrb/paint`, `paint-17lh.freemilk.app`), the `.paint` file extension, storage keys (`paint.*`) and script handles (`paintAgent`, `window.paint`, `PaintStore`, `PaintView`) keep the word "paint" so existing pages, scripts and clients continue to open and work unchanged. They are technical identifiers, not the product name: user-facing copy and artwork always say ProgrammArtist.

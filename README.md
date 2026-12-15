@@ -1,6 +1,6 @@
-# Paint
+# ProgrammArtist
 
-![Paint — one paper for two painters](docs/cover.svg)
+![ProgrammArtist — one paper for two painters](docs/cover.svg)
 
 **One paper for two painters, and a screen builder beside it.** Draw with a finger
 or the Apple Pencil, drive the same drawing from an agent, and export it as PNG,
@@ -14,7 +14,7 @@ variants, exported as HTML/CSS, SwiftUI, Screens PDF or a page bundle.
 
 ## What it is
 
-Paint is a drawing app for a person and an agent, built around one decision: **a
+ProgrammArtist is a drawing app for a person and an agent, built around one decision: **a
 drawing is not pixels. It is strokes and layers**, each with a colour, a width, a
 pressure curve, an author and a place in the order.
 
@@ -106,13 +106,13 @@ paintAgent.shape({ kind: "ellipse", rect: { x: 390, y: 360, w: 720, h: 800 }, fi
 
 ## One page, two modes
 
-Paint and Screens share one page document: the painted layers, strokes and placed
+The Paint and Screens modes share one page document: the painted layers, strokes and placed
 images live beside the Screens tokens, components and screens in the same JSON.
 Switching modes no longer swaps documents — every stroke and every node change
 is part of the same page, one undo stack and one autosave.
 
 - **Start screen and templates.** On a fresh device (or with no page open) a
-  full-screen start screen opens over the studio with the Paint seal, the line
+  full-screen start screen opens over the studio with the ProgrammArtist seal, the line
   “One page, two tools” and two tabs. **Page sizes** offers five blank page
   templates — Blank paper, Phone screen, Desktop page, Poster and Sketchbook —
   each creating an empty linked page at that size; **Template designs** offers
@@ -162,7 +162,7 @@ is part of the same page, one undo stack and one autosave.
 ## Screens — the builder mode
 
 The same studio has a second mode, switched from the two-icon control in the top
-bar. Paint stays a drawing app; **Screens** is a screen builder for web and app
+bar. Paint mode stays a drawing app; **Screens** is a screen builder for web and app
 interfaces that follows the same decision: a design is a document, not a
 screenshot.
 
@@ -233,7 +233,7 @@ screen, preview and export follows.
   across modes and tabs.
 - **Present.** **Document → Present…** in either mode opens a full-screen
   ink-black viewer over the studio: the page canvas fitted in the centre with
-  the active visible screen composited over the painted layers, the Paint seal,
+  the active visible screen composited over the painted layers, the ProgrammArtist seal,
   wordmark and screen name at top left, a Close button at top right, and a
   compact pill at the bottom with Previous, Next and an `n of m` counter. Arrow
   keys, the pill buttons and a horizontal swipe move through visible screens
@@ -298,7 +298,7 @@ its own key on the same device shelf as the painting.
 ## Design
 
 The studio is a printmaker's table: ink-black chrome, a warm sheet, letterpress
-labels. Seal red is the hand; Prussian blue is the agent. Paint is the product
+labels. Seal red is the hand; Prussian blue is the agent. ProgrammArtist is the product
 mark — **Paint** and **Screens** are labelled modes on the same page. The
 selected brush is the one place the chrome turns to paper — a paper tab in a
 tray of ink — so the drawing and the screens stay the only colour on screen.
@@ -345,7 +345,7 @@ repeats and rotated petal copies, per-screen paint pages and their reuse, the
 start screen page sizes and template designs, the eyedropper and recent
 colours, duplicating layers, nudging nodes with the arrow keys, the Page bundle
 zip and Presentation mode's viewer and navigation. The headless run also checks
-the Paint mark and labeled mode switch, 44px chrome targets, AA contrast tokens,
+the ProgrammArtist mark and labeled mode switch, 44px chrome targets, AA contrast tokens,
 the docked view toggle, focused sheet dialogs and the start screen's back
 action.
 
@@ -359,7 +359,7 @@ the person who published it can see.
 | Path | What it is |
 | --- | --- |
 | `index.html`, `css/styles.css` | the studio: top bar, paper, brush tray, sheets |
-| `docs/brand-guidelines.md` | Paint's brand rules: lockup, palette, type, icons, motion, voice and assets |
+| `docs/brand-guidelines.md` | ProgrammArtist's brand rules: lockup, palette, type, icons, motion, voice and assets |
 | `css/builder.css`, `css/start.css`, `css/presentation.css` | Screens, start screen and Presentation styles |
 | `js/document.js` | the `.paint` model (v2), validation, migration, undo and redo |
 | `js/page.js` | the one-page model, shared and per-screen paint pages, legacy merge, `PageStore` for both modes |
@@ -397,7 +397,7 @@ the person who published it can see.
 **Step one** is this web app: the format, the renderer, the command protocol,
 the five exports and the checks.
 
-**Step two** is a SwiftUI project for iOS and macOS with one shared `PaintCore`
+**Step two** is a SwiftUI project for iOS and macOS with one shared `ProgrammArtistCore`
 package, porting the model, the renderer and the protocol from `spec/` — after
 this prototype has proven the format.
 

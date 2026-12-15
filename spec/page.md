@@ -1,6 +1,6 @@
 # One page — the unified document
 
-Paint and Screens edit one page. A page is a single JSON document that holds
+ProgrammArtist's Paint and Screens modes edit one page. A page is a single JSON document that holds
 both halves of what the two modes work on, so both modes share one document,
 one undo stack and one autosave.
 
@@ -99,7 +99,7 @@ and as Flexible otherwise (so mismatched legacy pages keep their layout).
 - **Presentation mode.** **Document → Present…** in either mode opens a
   full-screen ink-black viewer over the studio. The page canvas is fitted in the
   centre with the active visible screen (or the first visible one) composited
-  over the painted layers; the header carries the Paint seal, wordmark and
+  over the painted layers; the header carries the ProgrammArtist seal, wordmark and
   screen name at top left and a Close button at top right, and the bottom pill
   holds Previous, Next and an `n of m` counter. Arrow keys, the pill buttons and
   a horizontal swipe move through visible screens only, without changing the

@@ -569,9 +569,9 @@ export class PaintAgent {
   }
 
   describe() {
-    return `# paintAgent — Paint's AI channel
+    return `# paintAgent — ProgrammArtist's AI channel
 
-Paint documents are strokes and layers, not pixels. Every call lands on the
+ProgrammArtist documents are strokes and layers, not pixels. Every call lands on the
 person's undo stack and is written into the command log, so they can undo, hide
 or lock anything you paint.
 

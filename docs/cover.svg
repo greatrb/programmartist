@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
-  <title>Paint — one paper for two painters</title>
+  <title>ProgrammArtist — one paper for two painters</title>
   <rect width="1280" height="640" fill="#12110f" />
   <rect x="32" y="32" width="1216" height="576" fill="none" stroke="#ede6d8" stroke-opacity="0.1" />
 
@@ -64,9 +64,9 @@
     x="742"
     y="250"
     font-family="Georgia, 'Times New Roman', serif"
-    font-size="96"
+    font-size="62"
     fill="#ede6d8"
-  >Paint</text>
+  >ProgrammArtist</text>
   <rect x="744" y="278" width="84" height="3" fill="#b33a2b" />
   <text
     x="742"

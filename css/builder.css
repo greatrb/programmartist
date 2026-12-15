@@ -854,6 +854,7 @@ body[data-mode="builder"] .return-bar {
   }
 
   .topbar-pane .wordmark {
-    font-size: 16px;
+    font-size: 13px;
+    letter-spacing: -0.02em;
   }
 }

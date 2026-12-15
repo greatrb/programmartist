@@ -1,6 +1,6 @@
 # A draft for LinkedIn
 
-I've been building Paint: a drawing app where a person and an agent share one
+I've been building ProgrammArtist: a drawing app where a person and an agent share one
 canvas. The idea is that a drawing is not pixels — it is strokes and layers, with
 a colour, a width and a pressure on every mark.
 

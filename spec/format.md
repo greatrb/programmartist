@@ -1,7 +1,7 @@
 # The `.paint` document — version 2
 
-> A `.paint` file can now be part of a **page**, the one document Paint and
-> Screens share. New saves from either mode write a `page` wrapper holding this
+> A `.paint` file can now be part of a **page**, the one document ProgrammArtist's Paint and
+> Screens modes share. New saves from either mode write a `page` wrapper holding this
 > paint half and the UI half together; older `format: "paint"` files still open
 > and are filled in with a default UI half. See [`page.md`](page.md).
 

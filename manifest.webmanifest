@@ -1,7 +1,7 @@
 {
-  "name": "Paint — one paper for two painters",
-  "short_name": "Paint",
-  "description": "One paper for two painters: draw in Paint, build screens in Screens, then export PNG, JPEG, Print, SVG, PDF, Screens PDF, HTML/CSS, SwiftUI or the page itself.",
+  "name": "ProgrammArtist — one paper for two painters",
+  "short_name": "ProgrammArtist",
+  "description": "ProgrammArtist: one paper for two painters. Draw in Paint, build screens in Screens, then export PNG, JPEG, Print, SVG, PDF, Screens PDF, HTML/CSS, SwiftUI or the page itself.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

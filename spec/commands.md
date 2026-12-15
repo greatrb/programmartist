@@ -90,7 +90,7 @@ strokes as the order says.
 `id` is optional and is how a script keeps hold of a layer it just made: give one
 (a string of your own, such as `"layer-sky"`) and every later command can paint on
 it with `"layerId": "layer-sky"`. A second layer with the same id is refused, so a
-script cannot quietly paint onto the wrong layer. Without an `id`, Paint makes a
+script cannot quietly paint onto the wrong layer. Without an `id`, ProgrammArtist makes a
 fresh one.
 
 ### `updateLayer`

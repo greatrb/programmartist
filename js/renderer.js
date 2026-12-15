@@ -668,7 +668,7 @@ export function renderDocument(doc, ctx, view, opts = {}) {
     try {
       opts.underlay(ctx, doc);
     } catch (error) {
-      console.warn("Paint could not draw the UI layout:", error.message);
+      console.warn("ProgrammArtist could not draw the UI layout:", error.message);
     }
     ctx.restore();
     ctx.setTransform(1, 0, 0, 1, 0, 0);

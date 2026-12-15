@@ -2508,14 +2508,19 @@
         assert(css.includes("--touch: 44px") && css.includes("prefers-reduced-motion"), "shared touch and motion rules");
         const html = await (await fetch("index.html")).text();
         assert(
-          html.includes('class="brand" aria-label="Paint"') && html.includes('<span class="mode-label">Screens</span>'),
-          "the top bar carries the Paint mark and labeled Paint/Screens modes",
+          html.includes('class="brand" aria-label="ProgrammArtist"') &&
+            html.includes(">ProgrammArtist</span>") &&
+            html.includes('<span class="mode-label">Screens</span>'),
+          "the top bar carries the ProgrammArtist mark and labeled Paint/Screens modes",
         );
         assert(!/user-scalable\s*=\s*no/.test(html), "the viewport does not disable zoom");
         const brand = await (await fetch("docs/brand-guidelines.md")).text();
         assert(
-          brand.includes("One paper for two painters") && brand.includes("#b33a2b") && brand.includes("#4a6fa5"),
-          "brand guidelines record the tagline, palette and modes",
+          brand.includes("ProgrammArtist") &&
+            brand.includes("One paper for two painters") &&
+            brand.includes("#b33a2b") &&
+            brand.includes("#4a6fa5"),
+          "brand guidelines record the name, tagline, palette and modes",
         );
       });
 

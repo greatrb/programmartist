@@ -16,7 +16,7 @@
   <rect x="24" y="24" width="1152" height="412" fill="none" stroke="#ede6d8" stroke-opacity="0.08" />
 
   <text x="56" y="66" font-family="Georgia, 'Times New Roman', serif" font-size="24" fill="#ede6d8">How a mark becomes a file</text>
-  <text x="56" y="92" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#a79e90">Commands in, strokes out — Paint and Screens share one page, and every export is the same replay.</text>
+  <text x="56" y="92" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#a79e90">Commands in, strokes out — ProgrammArtist's Paint and Screens share one page, and every export is the same replay.</text>
 
   <!-- hand and agent -->
   <rect x="56" y="136" width="152" height="56" rx="4" fill="#191714" stroke="#ede6d8" stroke-opacity="0.14" />
@@ -37,7 +37,7 @@
   <!-- the store: the paper -->
   <rect x="516" y="156" width="196" height="120" rx="4" fill="#000000" opacity="0.4" />
   <rect x="510" y="150" width="196" height="120" rx="4" fill="#f4eee1" />
-  <text x="530" y="178" font-family="Georgia, 'Times New Roman', serif" font-size="18" fill="#12110f">PaintStore</text>
+  <text x="530" y="178" font-family="Georgia, 'Times New Roman', serif" font-size="18" fill="#12110f">PageStore</text>
   <text x="530" y="198" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#5f584d">layers · strokes · images</text>
   <text x="530" y="216" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#5f584d">undo and redo</text>
   <text x="530" y="246" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#b33a2b">the document, not pixels</text>

@@ -175,7 +175,7 @@ if (savedPage) {
   try {
     page = normalizePage(savedPage, { repair: true });
   } catch (error) {
-    console.warn("Paint could not reopen the last page:", error.message);
+    console.warn("ProgrammArtist could not reopen the last page:", error.message);
   }
 }
 
@@ -191,7 +191,7 @@ if (!page) {
       page = pageFromHalves(oldPaint, oldUi);
       savePageDocument(page).catch(() => {});
     } catch (error) {
-      console.warn("Paint could not combine the old documents:", error.message);
+      console.warn("ProgrammArtist could not combine the old documents:", error.message);
     }
   }
 }
@@ -460,7 +460,7 @@ window.handlePaintHere = handlePaintHere;
 
 function syncDocumentTitle() {
   const name = pageOpen ? String(store.doc.name || "Untitled").trim() : "";
-  document.title = name && name !== "Untitled" ? `${name} — Paint` : "Paint — one paper for two painters";
+  document.title = name && name !== "Untitled" ? `${name} — ProgrammArtist` : "ProgrammArtist — one paper for two painters";
 }
 
 store.on(syncDocumentTitle);

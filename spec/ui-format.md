@@ -1,7 +1,7 @@
 # Screens — the `.ui` format (version 1)
 
-> A `.ui` file can now be part of a **page**, the one document Paint and
-> Screens share. New saves from either mode write a `page` wrapper holding this
+> A `.ui` file can now be part of a **page**, the one document ProgrammArtist's Paint and
+> Screens modes share. New saves from either mode write a `page` wrapper holding this
 > UI half and the paint half together; older `format: "ui"` files still open
 > and are filled in with a blank painting half. See [`page.md`](page.md).
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://paint.local/spec/schema.json",
-  "title": "Paint document",
+  "$id": "https://programmartist.local/spec/schema.json",
+  "title": "ProgrammArtist document",
   "description": "A drawing as layers of strokes and placed pictures. spec/format.md is the written contract. Version 1 opens as version 2.",
   "type": "object",
   "required": ["format", "version", "canvas", "layers", "strokes"],
