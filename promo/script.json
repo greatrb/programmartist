@@ -78,7 +78,7 @@
       "end": 25.0,
       "kicker": "Handoff",
       "headline": "Every stroke stays a stroke.",
-      "vo": { "start": 21.0, "text": "Export HTML, SwiftUI, SVG or PDF, then present it full screen." },
+      "vo": { "start": 20.6, "text": "Export HTML, SwiftUI, SVG or PDF. Then present." },
       "notes": [
         { "at": 20.65, "text": "Hand it off as code or vectors" },
         { "at": 23.25, "text": "Present it full screen" }
