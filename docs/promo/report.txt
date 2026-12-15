@@ -6,18 +6,18 @@ Files:
   programmartist-promo-30s-9x16.mp4  — 1080x1920, Shorts / Reels / TikTok
   poster-16x9.jpg, poster-9x16.jpg   — key art frames from the Mist Mountains scene
   programmartist-promo.srt           — caption file for uploads
-  frames-16x9/, frames-9x16/         — sample frames every ~2 seconds for review
+  frames-landscape/, frames-vertical/ — sample frames every ~2 seconds for review
 
 Verification:
   verify: ffprobe
   landscape: 1920x1080 h264/yuv420p 30/1 fps | aac 48000Hz 2ch | 30.000s | 6.0 MB
   vertical: 1080x1920 h264/yuv420p 30/1 fps | aac 48000Hz 2ch | 30.000s | 5.2 MB
-  verify: loudness -14.6 LUFS, true peak -1.9 dBTP
+  verify: loudness -14.5 LUFS, true peak -2.1 dBTP
   verify: both files are 30.0s h264+aac at the right sizes
 
 Narration:
 - voice: en_US-ryan-high
-- speech: 23.604s across 6 lines
+- speech: 23.499s across 6 lines
 
 Capture warnings:
 - none
