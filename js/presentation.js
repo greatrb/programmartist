@@ -43,6 +43,7 @@ export function initPresentation({ store }) {
   let index = 0;
   let swipe = null;
   let resizeFrame = 0;
+  let lastFocus = null;
 
   const visibleScreens = () =>
     Array.isArray(store.doc.screens) ? store.doc.screens.filter((screen) => screen.visible !== false) : [];
@@ -119,6 +120,7 @@ export function initPresentation({ store }) {
     const screens = visibleScreens();
     const found = screens.findIndex((screen) => screen.id === store.activeScreenId);
     index = found >= 0 ? found : 0;
+    lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     shown = true;
     swipe = null;
     root.hidden = false;
@@ -126,6 +128,7 @@ export function initPresentation({ store }) {
     document.body.classList.add("presentation-open");
     render();
     refreshImages(store.doc);
+    requestAnimationFrame(() => closeButton?.focus({ preventScroll: true }));
   }
 
   function close() {
@@ -135,6 +138,11 @@ export function initPresentation({ store }) {
     root.hidden = true;
     root.setAttribute("aria-hidden", "true");
     document.body.classList.remove("presentation-open");
+    const restore = lastFocus;
+    lastFocus = null;
+    if (restore && document.contains(restore) && typeof restore.focus === "function" && !restore.disabled) {
+      restore.focus({ preventScroll: true });
+    }
   }
 
   function refresh() {

@@ -3,7 +3,7 @@
 // Two painters, one set of controls: every button here is the hand's version
 // of something window.paintAgent can do too, and every layer shows who made it.
 
-import { BLENDS, TOOLS, TOOL_LABELS, createLayer } from "./document.js";
+import { BLENDS, TOOLS, TOOL_LABELS, createLayer, newSeed, uid } from "./document.js";
 import {
   SHARED_PAINT_PAGE_ID,
   createPageDocument,
@@ -118,36 +118,42 @@ const SUGGESTIONS = [
 const EXPORT_ROWS = [
   {
     format: "png",
+    group: "Image",
     badge: "PNG",
     title: "PNG",
     note: "Raster · lossless · 1×, 2× or 3×",
   },
   {
     format: "jpeg",
+    group: "Image",
     badge: "JPG",
     title: "JPEG",
     note: "Raster · small file · quality you choose",
   },
   {
     format: "print",
+    group: "Print and vector",
     badge: "PRINT",
     title: "Print",
     note: "PNG · 300 dpi · the paper on a white page",
   },
   {
     format: "svg",
+    group: "Print and vector",
     badge: "SVG",
     title: "SVG",
     note: "Vector · one path per stroke",
   },
   {
     format: "pdf",
+    group: "Print and vector",
     badge: "PDF",
     title: "PDF",
     note: "Vector page · readable at any size",
   },
   {
     format: "paint",
+    group: "Document",
     badge: "PAINT",
     title: ".paint",
     note: "This page · strokes, layers and screens",
@@ -260,6 +266,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
   let agent = null;
   let toastTimer = 0;
   let openSheetId = null;
+  let lastSheetFocus = null;
   let rowDrag = null;
 
   const activePaintDoc = () => paintDocFor(store.doc, store.activeScreenId) || store.doc;
@@ -313,6 +320,12 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     if (openSheetId && openSheetId !== id) closeSheets();
     const sheet = $(id);
     if (!sheet) return;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== sheet) {
+      lastSheetFocus = document.activeElement;
+    }
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    if (!sheet.hasAttribute("tabindex")) sheet.tabIndex = -1;
     if (id === "sheet-menu") {
       $("doc-name-input").value = store.doc.name || "Untitled";
     }
@@ -333,7 +346,10 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     sheet.classList.add("open");
     sheet.setAttribute("aria-hidden", "false");
     scrim.hidden = false;
-    requestAnimationFrame(() => scrim.classList.add("open"));
+    requestAnimationFrame(() => {
+      scrim.classList.add("open");
+      if (sheet.classList.contains("open")) sheet.focus({ preventScroll: true });
+    });
   }
 
   function closeSheets(options = {}) {
@@ -349,6 +365,11 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     }
     openSheetId = null;
     scrim.classList.remove("open");
+    const restore = lastSheetFocus;
+    lastSheetFocus = null;
+    if (restore && document.contains(restore) && typeof restore.focus === "function" && !restore.disabled) {
+      restore.focus({ preventScroll: true });
+    }
     setTimeout(() => {
       if (!openSheetId) scrim.hidden = true;
     }, 280);
@@ -867,6 +888,56 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
       const target = (page.layers || []).find((item) => item.id === layer.id);
       if (target) target.locked = !target.locked;
     });
+  });
+
+  $("layer-duplicate").addEventListener("click", () => {
+    const layer = store.activeLayer;
+    if (!layer) return;
+    if (layer.locked) {
+      toast(`"${layer.name}" is locked. Unlock it first.`);
+      return;
+    }
+    const copy = store.change((doc) => {
+      const page = paintPageFor(doc, store.activeScreenId);
+      const layers = page.layers || [];
+      const index = layers.findIndex((item) => item.id === layer.id);
+      if (index < 0) return null;
+      const source = layers[index];
+      const duplicated = createLayer({
+        name: `${source.name.slice(0, 35)} copy`,
+        type: source.type,
+        owner: source.owner,
+        opacity: source.opacity,
+        blend: source.blend,
+        visible: source.visible,
+        clip: source.clip,
+      });
+      layers.splice(index + 1, 0, duplicated);
+      const strokes = (page.strokes || [])
+        .filter((stroke) => stroke.layerId === source.id)
+        .map((stroke) => ({
+          ...stroke,
+          id: uid("stroke"),
+          layerId: duplicated.id,
+          seed: newSeed(),
+          points: (stroke.points || []).map((point) => ({ ...point })),
+        }));
+      const images = (page.images || [])
+        .filter((image) => image.layerId === source.id)
+        .map((image) => ({
+          ...image,
+          id: uid("image"),
+          layerId: duplicated.id,
+          rect: image.rect ? { ...image.rect } : image.rect,
+        }));
+      if (strokes.length) page.strokes.push(...strokes);
+      if (images.length) page.images.push(...images);
+      return duplicated;
+    }, { duplicate: true });
+    if (!copy) return;
+    store.setActiveLayer(copy.id);
+    renderLayers();
+    toast(`Duplicated ${layer.name}.`);
   });
 
   $("layer-delete").addEventListener("click", () => {
@@ -1711,7 +1782,15 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
   function buildExports() {
     const list = $("export-list");
     list.innerHTML = "";
+    let currentGroup = null;
     for (const item of EXPORT_ROWS) {
+      if (item.group && item.group !== currentGroup) {
+        currentGroup = item.group;
+        const label = document.createElement("div");
+        label.className = "export-group-label";
+        label.textContent = item.group;
+        list.append(label);
+      }
       const row = document.createElement("div");
       row.className = "export-row";
       const head = document.createElement("div");
@@ -2181,6 +2260,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
 
   function syncStore() {
     $("doc-name").textContent = store.doc.name || "Untitled";
+    $("doc-name").title = store.doc.name || "Untitled";
     $("btn-undo").disabled = !store.canUndo;
     $("btn-redo").disabled = !store.canRedo;
     $("layer-count").textContent = String((activePaintDoc().layers || []).length);

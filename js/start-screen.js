@@ -210,6 +210,7 @@ export function initStartScreen(options = {}) {
   const tokens = defaultTokens();
   let shown = false;
   let currentRecents = [];
+  let lastFocus = null;
 
   const tabButtons = [...root.querySelectorAll("[data-start-tab]")];
   const sizePanel = $("start-panel-sizes");
@@ -251,7 +252,7 @@ export function initStartScreen(options = {}) {
   function renderRecentList(list) {
     currentRecents = Array.isArray(list) ? list.slice(0, RECENT_CARDS) : [];
     if (!currentRecents.length) {
-      recentEl.innerHTML = `<p class="start-recent-empty">No recent pages yet. Start with a page size or template design above.</p>`;
+      recentEl.innerHTML = `<p class="start-recent-empty">No recent pages yet. Choose a page size or template design above to begin.</p>`;
       return;
     }
     recentEl.innerHTML = currentRecents
@@ -305,13 +306,26 @@ export function initStartScreen(options = {}) {
     });
   }
 
+  function syncContinueAction() {
+    if (!continueButton) return;
+    const current = typeof options.getCurrentPageName === "function" ? options.getCurrentPageName() : null;
+    const hasPage = typeof current === "string" && current.trim() !== "";
+    continueButton.textContent = hasPage ? `Back to ${current.trim()}` : "Continue";
+    continueButton.classList.toggle("accent", !hasPage);
+    continueButton.classList.toggle("ghost", hasPage);
+    continueButton.setAttribute("aria-label", hasPage ? `Back to ${current.trim()}` : "Continue with a blank page");
+  }
+
   function openScreen() {
     renderRecentList(typeof options.getRecentPages === "function" ? options.getRecentPages() : []);
+    syncContinueAction();
     selectTab("sizes");
+    lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     root.hidden = false;
     root.setAttribute("aria-hidden", "false");
     shown = true;
     document.body.classList.add("start-open");
+    requestAnimationFrame(() => root.focus({ preventScroll: true }));
   }
 
   function closeScreen() {
@@ -319,6 +333,11 @@ export function initStartScreen(options = {}) {
     root.setAttribute("aria-hidden", "true");
     shown = false;
     document.body.classList.remove("start-open");
+    const restore = lastFocus;
+    lastFocus = null;
+    if (restore && document.contains(restore) && typeof restore.focus === "function" && !restore.disabled) {
+      restore.focus({ preventScroll: true });
+    }
   }
 
   root.hidden = true;

@@ -117,6 +117,66 @@ try {
       templateState.strokes === 0,
   );
 
+  const brandCheck = await page.evaluate(() => {
+    const pane = document.getElementById("pane-paint");
+    const brand = pane.querySelector(".brand");
+    const modeLabels = [...pane.querySelectorAll(".mode-switch .mode-label")].map((el) => el.textContent.trim());
+    const quick = document.getElementById("btn-quick-visibility");
+    const targetIds = ["btn-menu", "btn-new-page", "btn-undo", "btn-redo", "btn-layers", "btn-export", "btn-color"];
+    const targets = targetIds.map((id) => {
+      const el = document.getElementById(id);
+      if (!el) return { id, ok: false };
+      const rect = el.getBoundingClientRect();
+      return { id, ok: rect.width >= 44 && rect.height >= 44 };
+    });
+    const parse = (value) => {
+      const text = value.trim();
+      if (text.startsWith("#")) {
+        const hex = text.length === 4 || text.length === 5
+          ? text.slice(1, 4).split("").map((c) => c + c).join("")
+          : text.slice(1, 7);
+        return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      }
+      const nums = text.match(/[\d.]+/g)?.map(Number) || [0, 0, 0];
+      return nums.slice(0, 3).map((n) => n / 255);
+    };
+    const lum = (rgb) => {
+      const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+      return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    };
+    const ratio = (a, b) => {
+      const la = lum(parse(a));
+      const lb = lum(parse(b));
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+    const styles = getComputedStyle(document.documentElement);
+    const token = (name) => styles.getPropertyValue(name).trim();
+    const pairs = [
+      ["muted on raised ink", token("--muted"), token("--ink-2")],
+      ["seal text on raised ink", token("--seal-text"), token("--ink-2")],
+      ["prussian text on raised ink", token("--prussian-text"), token("--ink-2")],
+      ["paper on seal", token("--paper"), token("--seal")],
+    ].map(([name, fg, bg]) => ({ name, value: ratio(fg, bg) }));
+    return {
+      seal: brand?.querySelector(".seal")?.textContent.trim(),
+      wordmark: brand?.querySelector(".wordmark")?.textContent.trim(),
+      modeLabels,
+      quickInDock: Boolean(quick && quick.closest("#quick-slot-paint")),
+      targetsOk: targets.every((item) => item.ok),
+      pairsOk: pairs.every((pair) => pair.value >= 4.5),
+      pairs,
+    };
+  });
+  check(
+    "the chrome carries the Paint mark, labeled Paint/Screens modes, docked view toggle, 44px targets and AA contrast tokens",
+    brandCheck.seal === "P" &&
+      brandCheck.wordmark === "Paint" &&
+      brandCheck.modeLabels.join(",") === "Paint,Screens" &&
+      brandCheck.quickInDock &&
+      brandCheck.targetsOk &&
+      brandCheck.pairsOk,
+  );
+
   const before = await page.evaluate(() => document.getElementById("paper").toDataURL());
   // The template page starts with no strokes, so count from where it starts.
   const startCount = await page.evaluate(() => window.paint.store.doc.strokes.length);
@@ -260,6 +320,30 @@ try {
   });
   check("the studio exports a whole PDF", pdf.startsWith("%PDF-1.7") && pdf.includes("%%EOF"));
 
+  const sheetA11y = await page.evaluate(async () => {
+    const trigger = document.getElementById("btn-layers");
+    trigger.focus();
+    trigger.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const sheet = document.getElementById("sheet-layers");
+    const opened =
+      sheet.classList.contains("open") &&
+      sheet.getAttribute("role") === "dialog" &&
+      sheet.getAttribute("aria-modal") === "true" &&
+      document.activeElement === sheet;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    return {
+      opened,
+      closed: !sheet.classList.contains("open"),
+      returned: document.activeElement === trigger,
+    };
+  });
+  check(
+    "sheets open as focused dialogs and Escape closes back to the trigger",
+    sheetA11y.opened && sheetA11y.closed && sheetA11y.returned,
+  );
+
   /* ---------------------------------------------------------- Screens */
 
   await page.click('#pane-paint .mode-switch [data-mode="builder"]');
@@ -307,6 +391,13 @@ try {
   const quickScreens = await page.evaluate(async () => {
     const button = document.getElementById("btn-quick-visibility");
     const label = document.getElementById("quick-visibility-label");
+    const paneBrand = document.querySelector("#pane-builder .brand");
+    const builderChrome = {
+      seal: paneBrand?.querySelector(".seal")?.textContent.trim(),
+      wordmark: paneBrand?.querySelector(".wordmark")?.textContent.trim(),
+      inDock: Boolean(button && button.closest("#quick-slot-builder")),
+      modeSelected: [...document.querySelectorAll("#pane-builder .mode-switch [role='tab']")].find((el) => el.getAttribute("aria-selected") === "true")?.querySelector(".mode-label")?.textContent.trim(),
+    };
     if (!button) return { ok: false };
     const before = document.querySelectorAll("#builder-board .ui-paint-backdrop").length;
     button.click();
@@ -326,6 +417,7 @@ try {
       ariaOff,
       labelText,
       pressedBack: button.getAttribute("aria-pressed") === "true",
+      builderChrome,
     };
   });
   check(
@@ -338,6 +430,14 @@ try {
       quickScreens.labelText === "Paint" &&
       /paint/i.test(quickScreens.ariaOff) &&
       quickScreens.pressedBack,
+  );
+  check(
+    "Screens stays under the Paint mark with a labeled mode and docked view toggle",
+    quickScreens.builderChrome &&
+      quickScreens.builderChrome.seal === "P" &&
+      quickScreens.builderChrome.wordmark === "Paint" &&
+      quickScreens.builderChrome.inDock &&
+      quickScreens.builderChrome.modeSelected === "Screens",
   );
 
   const uiSaved = await page.evaluate(async () => {
@@ -401,6 +501,9 @@ try {
     const doc = window.screens.store.doc;
     const html = await (await exportUiDocument(doc, "html")).blob.text();
     const swift = await (await exportUiDocument(doc, "swiftui")).blob.text();
+    const pdf = await exportUiDocument(doc, "pdf");
+    const pdfText = new TextDecoder("latin1").decode(new Uint8Array(await pdf.blob.arrayBuffer()));
+    const visible = doc.screens.filter((screen) => screen.visible !== false);
     const bundle = await exportUiDocument(doc, "bundle", { screenId: window.paint.store.activeScreenId });
     const uiOnly = await exportUiDocument(doc, "bundle", {
       screenId: window.paint.store.activeScreenId,
@@ -413,6 +516,14 @@ try {
       swiftImport: swift.includes("import SwiftUI"),
       swiftScreen: swift.includes("struct Screen1Screen: View"),
       swiftComponent: swift.includes("struct UIButtonPrimary: View"),
+      pdfOk: pdf.extension === "pdf" && pdf.blob.type === "application/pdf",
+      pdfHeader: pdfText.startsWith("%PDF-1.7") && pdfText.includes("%%EOF"),
+      pdfCount: pdfText.includes(`/Count ${visible.length}`),
+      pdfSizes: visible.every((screen) =>
+        pdfText.includes(
+          `/MediaBox [0 0 ${Math.round(screen.width * 100) / 100} ${Math.round(screen.height * 100) / 100}]`,
+        ),
+      ),
       bundleZip: bundle.extension === "zip" && bundle.blob.type === "application/zip",
       bundleNames: bundle.files.map((file) => file.name),
       uiOnlyNames: uiOnly.files.map((file) => file.name),
@@ -426,6 +537,10 @@ try {
       exports.swiftImport &&
       exports.swiftScreen &&
       exports.swiftComponent,
+  );
+  check(
+    "Screens PDF exports one page per visible screen at its size",
+    exports.pdfOk && exports.pdfHeader && exports.pdfCount && exports.pdfSizes,
   );
   check(
     "Page bundle is a zip with the HTML, CSS, painted PNG, SwiftUI, .ui and README, and UI only leaves the PNG out",
@@ -446,8 +561,10 @@ try {
     scopes: [...document.querySelectorAll("#ui-export-scope [data-scope]")].map((el) => el.textContent.trim()),
   }));
   check(
-    "the Screens Export sheet offers Page bundle and the whole-page / UI-only toggle",
-    exportSheet.rows.includes("Page bundle") && exportSheet.scopes.join(",") === "Whole page,UI only",
+    "the Screens Export sheet offers Screens PDF, Page bundle and the whole-page / UI-only toggle",
+    exportSheet.rows.includes("Screens PDF") &&
+      exportSheet.rows.includes("Page bundle") &&
+      exportSheet.scopes.join(",") === "Whole page,UI only",
   );
   await page.click("#sheet-ui-export [data-close]");
   await page.waitForFunction(() => document.getElementById("ui-scrim").hidden === true, null, { timeout: 3000 });
@@ -757,15 +874,17 @@ try {
         name: card.querySelector(".start-recent-name")?.textContent || "",
         text: card.textContent,
       })),
+      continueLabel: document.getElementById("start-continue")?.textContent.trim() || "",
     };
   });
   check(
-    "the New button opens the start screen with recent pages listed",
+    "the New button opens the start screen with recent pages listed and a named return action",
     newState.visible &&
       newState.recent.length >= 1 &&
       newState.recent.length <= 3 &&
       newState.recent.some((card) => card.name === "Phone screen" && /300 × 300 px/.test(card.text)) &&
-      /Edited/.test(newState.recent[0].text),
+      /Edited/.test(newState.recent[0].text) &&
+      /^Back to /.test(newState.continueLabel),
   );
   await page.click("#start-continue");
   await page.waitForFunction(() => document.getElementById("start-screen").hidden === true, null, { timeout: 4000 });
@@ -2854,6 +2973,461 @@ try {
       recentAfterReload.stored[0] === recentAfterReload.clicked &&
       new Set(recentAfterReload.stored).size === recentAfterReload.stored.length,
   );
+
+  /* --------------------------------------------------------- layer duplicate */
+
+  await page.evaluate(() => {
+    const start = document.getElementById("start-screen");
+    if (start && !start.hidden) document.getElementById("start-continue")?.click();
+    window.setAppMode("paint");
+  });
+  await page.waitForFunction(() => document.body.dataset.mode === "paint", null, { timeout: 4000 });
+  const duplicateSetup = await page.evaluate(async () => {
+    const store = window.paint.store;
+    const agent = window.paintAgent;
+    const TINY_PNG =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const created = agent.createLayer({ name: "Dup Me", opacity: 0.6, blend: "multiply", visible: true });
+    const layerId = created.layerId;
+    agent.stroke({ layerId, points: [[20, 20], [80, 80]], color: "#123456", width: 6, tool: "pen" });
+    agent.shape({ layerId, kind: "rect", rect: { x: 10, y: 10, w: 30, h: 20 }, fill: "#f3b455", width: 0 });
+    await agent.image({ layerId, png: TINY_PNG, rect: { x: 10, y: 10, w: 20, h: 20 } });
+    store.change((doc) => {
+      const layer = doc.layers.find((item) => item.id === layerId);
+      if (layer) layer.visible = false;
+    });
+    store.setActiveLayer(layerId);
+    const layer = store.activeLayer;
+    const strokes = store.paintDoc().strokes.filter((stroke) => stroke.layerId === layerId);
+    const images = store.paintDoc().images.filter((image) => image.layerId === layerId);
+    return {
+      layerId,
+      name: layer.name,
+      opacity: layer.opacity,
+      blend: layer.blend,
+      visible: layer.visible,
+      owner: layer.owner,
+      type: layer.type,
+      layers: store.doc.layers.map((item) => item.id),
+      strokeIds: strokes.map((stroke) => stroke.id),
+      strokeSeeds: strokes.map((stroke) => stroke.seed),
+      strokeZ: strokes.map((stroke) => stroke.z),
+      imageIds: images.map((image) => image.id),
+      imageZ: images.map((image) => image.z),
+      strokeCount: strokes.length,
+      imageCount: images.length,
+      undoBefore: store.undoStack.length,
+    };
+  });
+  await page.click("#btn-layers");
+  await page.waitForSelector("#sheet-layers.open", { timeout: 4000 });
+  const duplicateButton = await page.evaluate(() => {
+    const button = document.getElementById("layer-duplicate");
+    return { exists: Boolean(button), label: button ? button.textContent.trim() : "" };
+  });
+  check(
+    "the paint layer editor has a Duplicate layer button",
+    duplicateButton.exists && /duplicate/i.test(duplicateButton.label),
+  );
+  await page.click("#layer-duplicate");
+  const duplicateResult = await page.evaluate((setup) => {
+    const store = window.paint.store;
+    const layers = store.doc.layers;
+    const originalIndex = layers.findIndex((item) => item.id === setup.layerId);
+    const source = layers[originalIndex];
+    const copy = layers[originalIndex + 1];
+    if (!source || !copy) return { ok: false };
+    const strokes = store.paintDoc().strokes;
+    const images = store.paintDoc().images;
+    const sourceStrokes = strokes.filter((stroke) => stroke.layerId === source.id);
+    const copyStrokes = strokes.filter((stroke) => stroke.layerId === copy.id);
+    const sourceImages = images.filter((image) => image.layerId === source.id);
+    const copyImages = images.filter((image) => image.layerId === copy.id);
+    const activeLayerId = store.activeLayerId;
+    const editorName = document.getElementById("layer-name").value;
+    const rows = [...document.querySelectorAll("#layer-list .layer-row")].map((row) => row.dataset.layerId);
+    const result = {
+      ok: true,
+      originalIndex,
+      copyIndex: originalIndex + 1,
+      copyId: copy.id,
+      copyName: copy.name,
+      copyOpacity: copy.opacity,
+      copyBlend: copy.blend,
+      copyVisible: copy.visible,
+      copyOwner: copy.owner,
+      copyType: copy.type,
+      copyLocked: copy.locked,
+      activeLayerId,
+      editorName,
+      rows,
+      undoBefore: setup.undoBefore,
+      undoAfter: store.undoStack.length,
+      sourceStrokes: sourceStrokes.length,
+      copyStrokes: copyStrokes.length,
+      sourceImages: sourceImages.length,
+      copyImages: copyImages.length,
+      freshStrokeIds: copyStrokes.every((stroke) => !setup.strokeIds.includes(stroke.id) && !sourceStrokes.some((item) => item.id === stroke.id)),
+      freshStrokeSeeds: copyStrokes.every((stroke) => !setup.strokeSeeds.includes(stroke.seed) && !sourceStrokes.some((item) => item.seed === stroke.seed)),
+      sameStrokeZ: copyStrokes.map((stroke) => stroke.z).join("|") === setup.strokeZ.join("|"),
+      sameStrokePoints:
+        copyStrokes.length === sourceStrokes.length &&
+        copyStrokes.every((stroke, index) => {
+          const original = sourceStrokes[index];
+          return (
+            stroke.points !== original.points &&
+            JSON.stringify(stroke.points) === JSON.stringify(original.points)
+          );
+        }),
+      freshImageIds: copyImages.length === setup.imageCount && copyImages.every((image) => !setup.imageIds.includes(image.id) && !sourceImages.some((item) => item.id === image.id)),
+      sameImageZ: copyImages.map((image) => image.z).join("|") === setup.imageZ.join("|"),
+      sameImageRect:
+        copyImages.length === sourceImages.length &&
+        copyImages.every((image, index) => image.rect !== sourceImages[index].rect && JSON.stringify(image.rect) === JSON.stringify(sourceImages[index].rect)),
+    };
+    store.undo();
+    result.afterUndoLayer = store.doc.layers.some((item) => item.id === copy.id);
+    result.afterUndoStrokes = store.paintDoc().strokes.filter((stroke) => stroke.layerId === copy.id).length;
+    result.afterUndoImages = store.paintDoc().images.filter((image) => image.layerId === copy.id).length;
+    result.afterUndoOriginalStrokes = store.paintDoc().strokes.filter((stroke) => stroke.layerId === source.id).length;
+    store.redo();
+    result.afterRedoLayer = store.doc.layers.some((item) => item.id === copy.id);
+    result.afterRedoStrokes = store.paintDoc().strokes.filter((stroke) => stroke.layerId === copy.id).length;
+    result.afterRedoImages = store.paintDoc().images.filter((image) => image.layerId === copy.id).length;
+    return result;
+  }, duplicateSetup);
+  check(
+    "Duplicating a layer copies its properties, strokes and pictures directly above it as one undo step",
+    duplicateResult.ok &&
+      duplicateResult.copyIndex === duplicateResult.originalIndex + 1 &&
+      duplicateResult.copyId !== duplicateSetup.layerId &&
+      duplicateResult.copyName === "Dup Me copy" &&
+      duplicateResult.copyOpacity === 0.6 &&
+      duplicateResult.copyBlend === "multiply" &&
+      duplicateResult.copyVisible === false &&
+      duplicateResult.copyOwner === duplicateSetup.owner &&
+      duplicateResult.copyType === duplicateSetup.type &&
+      duplicateResult.copyLocked === false &&
+      duplicateResult.activeLayerId === duplicateResult.copyId &&
+      duplicateResult.editorName === "Dup Me copy" &&
+      duplicateResult.rows[0] === duplicateResult.copyId &&
+      duplicateResult.rows[1] === duplicateSetup.layerId &&
+      duplicateResult.undoAfter === duplicateResult.undoBefore + 1 &&
+      duplicateResult.sourceStrokes === 2 &&
+      duplicateResult.copyStrokes === 2 &&
+      duplicateResult.sourceImages === 1 &&
+      duplicateResult.copyImages === 1 &&
+      duplicateResult.freshStrokeIds &&
+      duplicateResult.freshStrokeSeeds &&
+      duplicateResult.sameStrokeZ &&
+      duplicateResult.sameStrokePoints &&
+      duplicateResult.freshImageIds &&
+      duplicateResult.sameImageZ &&
+      duplicateResult.sameImageRect &&
+      duplicateResult.afterUndoLayer === false &&
+      duplicateResult.afterUndoStrokes === 0 &&
+      duplicateResult.afterUndoImages === 0 &&
+      duplicateResult.afterUndoOriginalStrokes === 2 &&
+      duplicateResult.afterRedoLayer === true &&
+      duplicateResult.afterRedoStrokes === 2 &&
+      duplicateResult.afterRedoImages === 1,
+  );
+
+  const lockedDuplicate = await page.evaluate(({ layerId, copyId }) => {
+    const store = window.paint.store;
+    store.change((doc) => {
+      const layer = doc.layers.find((item) => item.id === layerId);
+      if (layer) layer.locked = true;
+    });
+    store.setActiveLayer(layerId);
+    const before = {
+      layers: store.doc.layers.map((item) => item.id),
+      undo: store.undoStack.length,
+      strokes: store.paintDoc().strokes.length,
+      images: store.paintDoc().images.length,
+      active: store.activeLayerId,
+    };
+    document.getElementById("layer-duplicate").click();
+    return {
+      before,
+      layers: store.doc.layers.map((item) => item.id),
+      undo: store.undoStack.length,
+      strokes: store.paintDoc().strokes.length,
+      images: store.paintDoc().images.length,
+      active: store.activeLayerId,
+      toast: document.getElementById("toast").textContent,
+      stillHasCopy: store.doc.layers.some((item) => item.id === copyId),
+    };
+  }, { layerId: duplicateSetup.layerId, copyId: duplicateResult.copyId });
+  check(
+    "a locked layer refuses to be duplicated",
+    lockedDuplicate.layers.join("|") === lockedDuplicate.before.layers.join("|") &&
+      lockedDuplicate.undo === lockedDuplicate.before.undo &&
+      lockedDuplicate.strokes === lockedDuplicate.before.strokes &&
+      lockedDuplicate.images === lockedDuplicate.before.images &&
+      lockedDuplicate.active === lockedDuplicate.before.active &&
+      /locked/i.test(lockedDuplicate.toast) &&
+      lockedDuplicate.stillHasCopy,
+  );
+
+  /* ----------------------------------------------------------- node nudge */
+
+  await page.click("#sheet-layers [data-close]");
+  await page.waitForFunction(() => document.getElementById("scrim").hidden === true, null, { timeout: 4000 });
+  await page.evaluate(() => window.setAppMode("builder"));
+  await page.waitForFunction(() => document.body.dataset.mode === "builder", null, { timeout: 4000 });
+  await page.waitForSelector("#builder-board .ui-board", { timeout: 4000 });
+  await page.evaluate(() => {
+    const store = window.paint.store;
+    const screenId = store.activeScreenId;
+    window.uiAgent.add({
+      type: "rect",
+      screenId,
+      id: "nudge-node",
+      name: "Nudge node",
+      rect: { x: 100, y: 100, w: 50, h: 40 },
+      style: { fill: "#f3b455" },
+    });
+    window.uiAgent.add({
+      type: "rect",
+      screenId,
+      id: "nudge-locked",
+      name: "Locked node",
+      rect: { x: 20, y: 20, w: 30, h: 30 },
+    });
+    window.uiAgent.update({ id: "nudge-locked", locked: true });
+    window.uiAgent.add({
+      type: "frame",
+      screenId,
+      id: "nudge-lock-frame",
+      name: "Locked frame",
+      rect: { x: 200, y: 20, w: 80, h: 60 },
+    });
+    window.uiAgent.add({
+      type: "rect",
+      screenId,
+      id: "nudge-lock-child",
+      name: "Locked child",
+      rect: { x: 10, y: 10, w: 20, h: 20 },
+      parentId: "nudge-lock-frame",
+    });
+    window.uiAgent.update({ id: "nudge-lock-frame", locked: true });
+    window.uiAgent.add({
+      type: "stack",
+      screenId,
+      id: "nudge-stack",
+      name: "Stack",
+      rect: { x: 300, y: 20, w: 120, h: 80 },
+    });
+    window.uiAgent.add({
+      type: "rect",
+      screenId,
+      id: "nudge-stack-child",
+      name: "Stack child",
+      rect: { x: 10, y: 10, w: 20, h: 20 },
+      parentId: "nudge-stack",
+    });
+    window.uiAgent.add({
+      type: "frame",
+      screenId,
+      id: "nudge-frame",
+      name: "Frame",
+      rect: { x: 450, y: 20, w: 100, h: 70 },
+    });
+    window.uiAgent.add({
+      type: "rect",
+      screenId,
+      id: "nudge-frame-child",
+      name: "Frame child",
+      rect: { x: 12, y: 14, w: 20, h: 20 },
+      parentId: "nudge-frame",
+    });
+  });
+  await page.waitForSelector('#builder-board [data-node-id="nudge-node"]', { timeout: 4000 });
+  await page.click('#builder-board [data-node-id="nudge-node"]');
+  const nudgeState = await page.evaluate(() => {
+    const store = window.paint.store;
+    const nodeRect = (id) =>
+      store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === id)?.rect ||
+      store.doc.screens
+        .flatMap((screen) => screen.nodes)
+        .flatMap((node) => [node, ...(node.children || [])])
+        .find((node) => node.id === id)?.rect;
+    const call = (key, shiftKey = false) =>
+      window.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+    const element = document.querySelector('#builder-board [data-node-id="nudge-node"]');
+    const select = document.querySelector("#builder-board .ui-select");
+    const before = {
+      rect: { ...nodeRect("nudge-node") },
+      undo: store.undoStack.length,
+      left: element ? element.style.left : "",
+      selectLeft: select ? select.style.left : "",
+      selVisible: !document.getElementById("builder-selbar").hidden,
+      selName: document.getElementById("ui-sel-name").textContent,
+    };
+    call("ArrowRight");
+    const right = {
+      rect: { ...nodeRect("nudge-node") },
+      undo: store.undoStack.length,
+      left: document.querySelector('#builder-board [data-node-id="nudge-node"]')?.style.left || "",
+      selectLeft: document.querySelector("#builder-board .ui-select")?.style.left || "",
+      selName: document.getElementById("ui-sel-name").textContent,
+    };
+    call("ArrowDown", true);
+    const shifted = { rect: { ...nodeRect("nudge-node") }, undo: store.undoStack.length };
+    call("ArrowLeft");
+    call("ArrowUp");
+    const afterFour = { rect: { ...nodeRect("nudge-node") }, undo: store.undoStack.length };
+    store.undo();
+    const undoRect = { ...nodeRect("nudge-node") };
+    store.redo();
+    const redoRect = { ...nodeRect("nudge-node") };
+    return { before, right, shifted, afterFour, undoRect, redoRect, nodeRect: nodeRect("nudge-node") };
+  });
+  check(
+    "arrow keys nudge the selected node by one pixel (ten with Shift), update the board and selection, and undo in single steps",
+    nudgeState.before.selVisible &&
+      nudgeState.before.selName.includes("Nudge node") &&
+      nudgeState.right.rect.x === 101 &&
+      nudgeState.right.rect.y === 100 &&
+      nudgeState.right.undo === nudgeState.before.undo + 1 &&
+      nudgeState.right.left !== nudgeState.before.left &&
+      nudgeState.right.selectLeft !== nudgeState.before.selectLeft &&
+      nudgeState.right.selName.includes("Nudge node") &&
+      nudgeState.shifted.rect.x === 101 &&
+      nudgeState.shifted.rect.y === 110 &&
+      nudgeState.shifted.undo === nudgeState.before.undo + 2 &&
+      nudgeState.afterFour.rect.x === 100 &&
+      nudgeState.afterFour.rect.y === 100 &&
+      nudgeState.afterFour.undo === nudgeState.before.undo + 4 &&
+      nudgeState.undoRect.x === 100 &&
+      nudgeState.undoRect.y === 110 &&
+      nudgeState.redoRect.x === 100 &&
+      nudgeState.redoRect.y === 100,
+  );
+
+  await page.click('#builder-board [data-node-id="nudge-locked"]');
+  const lockedNudge = await page.evaluate(() => {
+    const store = window.paint.store;
+    const rectOf = (id) => {
+      const screen = store.doc.screens.find((item) => item.id === store.activeScreenId);
+      const walk = (nodes) => {
+        for (const node of nodes || []) {
+          if (node.id === id) return node.rect;
+          const found = walk(node.children);
+          if (found) return found;
+        }
+        return null;
+      };
+      return walk(screen.nodes);
+    };
+    const before = { rect: { ...rectOf("nudge-locked") }, undo: store.undoStack.length };
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    return {
+      before,
+      rect: { ...rectOf("nudge-locked") },
+      undo: store.undoStack.length,
+      toast: document.getElementById("toast").textContent,
+    };
+  });
+  check(
+    "a locked node refuses arrow-key nudging",
+    lockedNudge.rect.x === lockedNudge.before.rect.x &&
+      lockedNudge.rect.y === lockedNudge.before.rect.y &&
+      lockedNudge.undo === lockedNudge.before.undo &&
+      /locked/i.test(lockedNudge.toast),
+  );
+
+  await page.click('#builder-board [data-node-id="nudge-lock-child"]');
+  const lockedChildNudge = await page.evaluate(() => {
+    const store = window.paint.store;
+    const parent = store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "nudge-lock-frame");
+    const child = parent?.children?.find((node) => node.id === "nudge-lock-child");
+    const before = { rect: { ...child.rect }, undo: store.undoStack.length };
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    const afterParent = store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "nudge-lock-frame");
+    const afterChild = afterParent?.children?.find((node) => node.id === "nudge-lock-child");
+    return { before, rect: { ...afterChild.rect }, undo: store.undoStack.length };
+  });
+  check(
+    "a descendant of a locked frame refuses arrow-key nudging",
+    lockedChildNudge.rect.x === lockedChildNudge.before.rect.x &&
+      lockedChildNudge.rect.y === lockedChildNudge.before.rect.y &&
+      lockedChildNudge.undo === lockedChildNudge.before.undo,
+  );
+
+  await page.click('#builder-board [data-node-id="nudge-stack-child"]');
+  const stackChildNudge = await page.evaluate(() => {
+    const store = window.paint.store;
+    const stack = store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "nudge-stack");
+    const child = stack?.children?.find((node) => node.id === "nudge-stack-child");
+    const before = { rect: { ...child.rect }, undo: store.undoStack.length };
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    const afterStack = store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "nudge-stack");
+    const afterChild = afterStack?.children?.find((node) => node.id === "nudge-stack-child");
+    return { before, rect: { ...afterChild.rect }, undo: store.undoStack.length };
+  });
+  check(
+    "a stack child is left to its stack when arrow keys are pressed",
+    stackChildNudge.rect.x === stackChildNudge.before.rect.x &&
+      stackChildNudge.rect.y === stackChildNudge.before.rect.y &&
+      stackChildNudge.undo === stackChildNudge.before.undo,
+  );
+
+  await page.click('#builder-board [data-node-id="nudge-frame-child"]');
+  const frameChildNudge = await page.evaluate(() => {
+    const store = window.paint.store;
+    const frame = store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "nudge-frame");
+    const child = frame?.children?.find((node) => node.id === "nudge-frame-child");
+    const before = { rect: { ...child.rect }, undo: store.undoStack.length };
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    const afterFrame = store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "nudge-frame");
+    const afterChild = afterFrame?.children?.find((node) => node.id === "nudge-frame-child");
+    return { before, rect: { ...afterChild.rect }, undo: store.undoStack.length };
+  });
+  check(
+    "an unlocked frame child nudges by one pixel as one undo step",
+    frameChildNudge.rect.x === frameChildNudge.before.rect.x + 1 &&
+      frameChildNudge.rect.y === frameChildNudge.before.rect.y &&
+      frameChildNudge.undo === frameChildNudge.before.undo + 1,
+  );
+
+  await page.click('#builder-board [data-node-id="nudge-node"]');
+  const blockedNudge = await page.evaluate(() => {
+    const store = window.paint.store;
+    const rectOf = () =>
+      store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "nudge-node")?.rect;
+    const before = { rect: { ...rectOf() }, undo: store.undoStack.length };
+    const input = document.createElement("input");
+    input.type = "text";
+    document.body.append(input);
+    input.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    const typing = { rect: { ...rectOf() }, undo: store.undoStack.length };
+    input.remove();
+    document.getElementById("ui-btn-menu").click();
+    return { before, typing };
+  });
+  await page.waitForSelector("#sheet-ui-menu.open", { timeout: 4000 });
+  const sheetNudge = await page.evaluate(() => {
+    const store = window.paint.store;
+    const rectOf = () =>
+      store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "nudge-node")?.rect;
+    const before = { rect: { ...rectOf() }, undo: store.undoStack.length };
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    return { before, rect: { ...rectOf() }, undo: store.undoStack.length };
+  });
+  check(
+    "arrow keys do not nudge while a text field has focus or a sheet is open",
+    blockedNudge.typing.rect.x === blockedNudge.before.rect.x &&
+      blockedNudge.typing.rect.y === blockedNudge.before.rect.y &&
+      blockedNudge.typing.undo === blockedNudge.before.undo &&
+      sheetNudge.rect.x === sheetNudge.before.rect.x &&
+      sheetNudge.rect.y === sheetNudge.before.rect.y &&
+      sheetNudge.undo === sheetNudge.before.undo,
+  );
+  await page.click("#sheet-ui-menu [data-close]");
+  await page.waitForFunction(() => document.getElementById("ui-scrim").hidden === true, null, { timeout: 4000 });
 } catch (error) {
   failed += 1;
   console.log(`FAIL  the run stopped: ${error.message}`);

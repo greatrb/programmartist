@@ -70,10 +70,11 @@ const ADD_ITEMS = [
 ];
 
 const UI_EXPORT_ROWS = [
-  { format: "html", badge: "HTML", title: "HTML + CSS", note: "One file · token variables · UI and painted layers" },
-  { format: "swiftui", badge: "SWIFT", title: "SwiftUI", note: "Tokens, components, screens and the painting, with previews" },
-  { format: "ui", badge: "UI", title: ".ui", note: "This page · screens, tokens and painting" },
-  { format: "bundle", badge: "ZIP", title: "Page bundle", note: "One zip · index.html, styles.css, painted PNG, SwiftUI, .ui and README" },
+  { format: "html", group: "Code and screens", badge: "HTML", title: "HTML + CSS", note: "One file · token variables · UI and painted layers" },
+  { format: "swiftui", group: "Code and screens", badge: "SWIFT", title: "SwiftUI", note: "Tokens, components, screens and the painting, with previews" },
+  { format: "pdf", group: "Code and screens", badge: "PDF", title: "Screens PDF", note: "One PDF · a page per visible screen, sized to the screen · painted layers under the vector UI" },
+  { format: "bundle", group: "Code and screens", badge: "ZIP", title: "Page bundle", note: "One zip · index.html, styles.css, painted PNG, SwiftUI, .ui and README" },
+  { format: "ui", group: "Document", badge: "UI", title: ".ui", note: "This page · screens, tokens and painting" },
 ];
 
 export function initUiBuilder({
@@ -95,6 +96,7 @@ export function initUiBuilder({
 
   let selectedNodeId = null;
   let openSheetId = null;
+  let lastSheetFocus = null;
   let scrollToActive = false;
   let drag = null;
   let toastTimer = 0;
@@ -178,6 +180,12 @@ export function initUiBuilder({
     if (openSheetId && openSheetId !== id) closeSheet();
     const sheet = $(id);
     if (!sheet) return;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== sheet) {
+      lastSheetFocus = document.activeElement;
+    }
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    if (!sheet.hasAttribute("tabindex")) sheet.tabIndex = -1;
     openSheetId = id;
     if (id === "sheet-ui-menu") renderMenu();
     if (id === "sheet-ui-inspector") renderInspector();
@@ -199,7 +207,10 @@ export function initUiBuilder({
     sheet.classList.add("open");
     sheet.setAttribute("aria-hidden", "false");
     scrim.hidden = false;
-    requestAnimationFrame(() => scrim.classList.add("open"));
+    requestAnimationFrame(() => {
+      scrim.classList.add("open");
+      if (sheet.classList.contains("open")) sheet.focus({ preventScroll: true });
+    });
   }
 
   function closeSheet() {
@@ -211,6 +222,11 @@ export function initUiBuilder({
     }
     openSheetId = null;
     scrim.classList.remove("open");
+    const restore = lastSheetFocus;
+    lastSheetFocus = null;
+    if (restore && document.contains(restore) && typeof restore.focus === "function" && !restore.disabled) {
+      restore.focus({ preventScroll: true });
+    }
     setTimeout(() => {
       if (!openSheetId) scrim.hidden = true;
     }, 280);
@@ -290,7 +306,10 @@ export function initUiBuilder({
   function syncChrome() {
     const doc = store.doc;
     const nameEl = $("ui-doc-name");
-    if (nameEl) nameEl.textContent = doc.name || "Untitled";
+    if (nameEl) {
+      nameEl.textContent = doc.name || "Untitled";
+      nameEl.title = doc.name || "Untitled";
+    }
     const screen = activeScreen();
     const meta = $("ui-doc-meta");
     if (meta && screen) {
@@ -592,6 +611,31 @@ export function initUiBuilder({
     } catch (error) {
       toast(error.message);
     }
+  }
+
+  function nudgeSelected(dx, dy) {
+    if (!selectedNodeId) return false;
+    const path = findNodePath(store.doc, selectedNodeId, store.activeScreenId);
+    if (!path) return false;
+    if (path.parent && path.parent.type === "stack") return false;
+    if (nodeLockInfo(path.screen, selectedNodeId).locked) {
+      toast(`"${path.node.name || "Layer"}" is locked. Unlock it in Layers to move it.`);
+      return false;
+    }
+    const screen = path.screen;
+    const node = path.node;
+    const x = round2(clamp(node.rect.x + dx, 0, Math.max(0, screen.width - node.rect.w)));
+    const y = round2(clamp(node.rect.y + dy, 0, Math.max(0, screen.height - node.rect.h)));
+    if (x === node.rect.x && y === node.rect.y) return false;
+    store.change((draft) => {
+      const found = findNodePath(draft, selectedNodeId, store.activeScreenId);
+      if (!found) return;
+      found.node.rect.x = x;
+      found.node.rect.y = y;
+    }, { field: true });
+    renderScreens();
+    if (openSheetId === "sheet-ui-inspector") renderInspector();
+    return true;
   }
 
   /* ----------------------------------------------------------- top bar */
@@ -1861,7 +1905,15 @@ export function initUiBuilder({
     const list = $("ui-export-list");
     if (!list) return;
     list.innerHTML = "";
+    let currentGroup = null;
     for (const item of UI_EXPORT_ROWS) {
+      if (item.group && item.group !== currentGroup) {
+        currentGroup = item.group;
+        const label = document.createElement("div");
+        label.className = "export-group-label";
+        label.textContent = item.group;
+        list.append(label);
+      }
       const row = document.createElement("div");
       row.className = "export-row";
       const head = document.createElement("div");
@@ -2072,8 +2124,9 @@ export function initUiBuilder({
     if (document.body.dataset.mode !== "builder") return;
     if (document.body.classList.contains("presentation-open")) return;
     if (document.body.classList.contains("start-open")) return;
-    const tag = document.activeElement ? document.activeElement.tagName : "";
-    if (/input|textarea|select/i.test(tag)) return;
+    const active = document.activeElement;
+    const tag = active ? active.tagName : "";
+    if (/input|textarea|select/i.test(tag) || (active && active.isContentEditable)) return;
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     if (meta && key === "z") {
@@ -2089,6 +2142,20 @@ export function initUiBuilder({
       return;
     }
     if (meta) return;
+    const arrows = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    };
+    const delta = arrows[event.key];
+    const sheetOpen = Boolean(openSheetId || document.querySelector(".sheet.open"));
+    if (delta && selectedNodeId && !sheetOpen) {
+      event.preventDefault();
+      const step = event.shiftKey ? 10 : 1;
+      nudgeSelected(delta[0] * step, delta[1] * step);
+      return;
+    }
     if ((key === "backspace" || key === "delete") && selectedNodeId) {
       event.preventDefault();
       deleteSelected();

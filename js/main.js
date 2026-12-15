@@ -213,6 +213,7 @@ if (page) {
 
 startScreen = initStartScreen({
   getRecentPages: () => recentPages,
+  getCurrentPageName: () => (pageOpen ? store.doc.name || "Untitled" : null),
   onTemplate: (template) => {
     try {
       const doc = createPageFromTemplate(template);
@@ -368,6 +369,8 @@ function syncQuickVisibility() {
   const button = byId("btn-quick-visibility");
   if (!button) return;
   const builderMode = document.body.dataset.mode === "builder";
+  const slot = byId(builderMode ? "quick-slot-builder" : "quick-slot-paint");
+  if (slot && button.parentElement !== slot) slot.append(button);
   const on = builderMode ? (builder ? builder.getPaintVisible() : true) : ui ? ui.isUiLayoutVisible() : view.showUiLayout !== false;
   button.setAttribute("aria-pressed", String(on));
   const label = byId("quick-visibility-label");
@@ -415,7 +418,11 @@ function setMode(mode) {
   document.body.dataset.mode = next;
   byId("pane-paint").hidden = next !== "paint";
   byId("pane-builder").hidden = next !== "builder";
-  modeButtons.forEach((button) => button.classList.toggle("is-on", button.dataset.mode === next));
+  modeButtons.forEach((button) => {
+    const on = button.dataset.mode === next;
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-selected", String(on));
+  });
   sync.setLocalMode(next);
   syncQuickVisibility();
   if (next === "builder") {
@@ -450,6 +457,14 @@ if (returnButton) {
   });
 }
 window.handlePaintHere = handlePaintHere;
+
+function syncDocumentTitle() {
+  const name = pageOpen ? String(store.doc.name || "Untitled").trim() : "";
+  document.title = name && name !== "Untitled" ? `${name} — Paint` : "Paint — one paper for two painters";
+}
+
+store.on(syncDocumentTitle);
+syncDocumentTitle();
 
 setMode(initialMode);
 if (!pageOpen) startScreen.open();

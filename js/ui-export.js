@@ -1,9 +1,10 @@
 // Screens — leaving the app.
 //
-// Four formats, one document:
+// Five formats, one document:
 //   HTML/CSS     a self-contained page: token variables, one section per screen
 //   SwiftUI      a Swift file: token constants, a view per component variant, a
 //                view per screen, and a preview
+//   PDF          one PDF with a page per visible screen, sized to the screen
 //   .ui          the document itself, reopenable and editable
 //   Page bundle  one zip: index.html, styles.css, painted-layers.png, SwiftUI,
 //                the .ui page JSON and a README
@@ -24,6 +25,7 @@ import {
 import { colorCss, dimCss, tokenVars, visualCss } from "./ui-preview.js";
 import { paintSourceBase64, paintSourceDataUrl } from "./ui-paint-source.js";
 import { paintLayersBase64 } from "./ui-compose.js";
+import { exportScreensPDF } from "./export.js";
 import { createZip } from "./zip.js";
 import { paintDocFor, resolvedPaintPageId, SHARED_PAINT_PAGE_ID } from "./page.js";
 
@@ -1023,7 +1025,7 @@ export async function exportPageBundle(doc, options = {}) {
 
 /* --------------------------------------------------------------- dispatch */
 
-export const UI_EXPORT_FORMATS = ["html", "swiftui", "ui", "bundle"];
+export const UI_EXPORT_FORMATS = ["html", "swiftui", "pdf", "ui", "bundle"];
 
 export async function exportUiDocument(doc, format, options = {}) {
   switch (format) {
@@ -1039,6 +1041,10 @@ export async function exportUiDocument(doc, format, options = {}) {
         extension: "swift",
         mime: "text/plain",
       };
+    case "pdf": {
+      const blob = await exportScreensPDF(doc);
+      return { blob, extension: "pdf", mime: "application/pdf" };
+    }
     case "ui":
       return {
         blob: new Blob([JSON.stringify(doc)], { type: "application/json" }),

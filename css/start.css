@@ -1,7 +1,7 @@
 /* Paint — the start screen.
-   A full-screen ink sheet over the studio: the seal and wordmark at top left,
-   template cards (one scrollable column on phone, two columns on tablet),
-   recent pages and the two footer actions. */
+   A full-screen ink sheet over the studio: the Paint seal and wordmark at top
+   left, template cards (one scrollable column on small phones, two columns
+   from 420px), recent pages and the footer actions. */
 
 .start-screen {
   position: fixed;
@@ -33,7 +33,7 @@
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
   padding-bottom: 15px;
   margin-bottom: 14px;
   border-bottom: 1px solid var(--line-soft);
@@ -42,28 +42,42 @@
 .start-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .start-seal {
-  width: 34px;
-  height: 34px;
-  border-radius: 3px;
-  font-size: 21px;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-xs);
+  font-size: 22px;
+}
+
+.start-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
 
 .start-wordmark {
   margin: 0;
-  font: 500 25px/1 var(--serif);
+  font: 500 26px/1 var(--serif);
   letter-spacing: -0.015em;
   color: var(--text);
 }
 
 .start-tagline {
   margin: 0;
-  font: 500 15px/1.3 var(--serif);
+  font: 500 15px/1.25 var(--serif);
   letter-spacing: 0.005em;
   color: var(--text-soft);
+}
+
+.start-sub {
+  margin: 0;
+  font: 13px/1.5 var(--sans);
+  color: var(--muted);
+  max-width: 62ch;
 }
 
 .start-scroll {
@@ -110,13 +124,13 @@
 
 .start-section-title {
   margin: 0;
-  font: 500 17px/1.2 var(--serif);
+  font: 500 18px/1.2 var(--serif);
   letter-spacing: -0.01em;
   color: var(--text);
 }
 
 .start-section-note {
-  font: 600 10px/1.2 var(--sans);
+  font: 600 11px/1.2 var(--sans);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -132,6 +146,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-height: var(--touch);
   padding: 0;
   overflow: hidden;
   text-align: left;
@@ -139,8 +154,9 @@
   color: var(--text);
   background: var(--ink-2);
   border: 1px solid var(--line);
-  border-radius: 11px;
-  transition: border-color 0.16s var(--ease), background 0.16s var(--ease), transform 0.12s var(--ease);
+  border-radius: var(--radius-md);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
 }
 
 .start-template:hover {
@@ -155,7 +171,7 @@
 .start-preview {
   display: grid;
   place-items: center;
-  height: 132px;
+  height: 112px;
   padding: 10px 12px 8px;
   background: #0c0b0a;
   border-bottom: 1px solid var(--line-soft);
@@ -173,17 +189,21 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-  padding: 11px 13px 12px;
+  padding: 11px 12px 12px;
 }
 
 .start-card-name {
-  font: 500 15px/1.2 var(--serif);
+  min-width: 0;
+  font: 500 15px/1.25 var(--serif);
   letter-spacing: -0.005em;
   color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .start-card-size {
-  font: 500 11px/1.2 var(--sans);
+  font: 500 11.5px/1.2 var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
@@ -194,7 +214,7 @@
   gap: 10px;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  padding-bottom: 2px;
+  padding-bottom: 4px;
   scrollbar-width: none;
 }
 
@@ -203,18 +223,20 @@
 }
 
 .start-recent-card {
-  flex: 0 0 min(230px, 82vw);
+  flex: 0 0 min(240px, 82vw);
   display: flex;
   align-items: center;
   gap: 11px;
+  min-height: 64px;
   padding: 10px 12px;
   text-align: left;
   cursor: pointer;
   color: var(--text);
   background: var(--ink-2);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
+  border-radius: var(--radius-md);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
 }
 
 .start-recent-card:hover {
@@ -222,12 +244,16 @@
   border-color: var(--line-strong);
 }
 
+.start-recent-card:active {
+  transform: scale(0.985);
+}
+
 .start-recent-icon {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 36px;
+  width: 32px;
+  height: 38px;
 }
 
 .start-recent-icon svg {
@@ -244,7 +270,7 @@
 }
 
 .start-recent-name {
-  font: 500 14px/1.25 var(--serif);
+  font: 500 14.5px/1.25 var(--serif);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -253,7 +279,7 @@
 
 .start-recent-size,
 .start-recent-time {
-  font: 500 11px/1.25 var(--sans);
+  font: 500 11.5px/1.25 var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
@@ -263,8 +289,8 @@
 
 .start-recent-empty {
   margin: 0;
-  padding: 13px 2px;
-  font: 12.5px/1.45 var(--sans);
+  padding: 14px 2px;
+  font: 13px/1.5 var(--sans);
   color: var(--muted);
 }
 
@@ -278,7 +304,11 @@
 
 .start-footer .btn {
   flex: 1 1 0;
-  min-height: 44px;
+  min-height: 48px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sr-only {
@@ -293,15 +323,20 @@
   border: 0;
 }
 
+@media (min-width: 420px) {
+  .start-templates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (min-width: 700px) {
   .start-screen {
     padding-left: clamp(28px, 8vw, 96px);
     padding-right: clamp(28px, 8vw, 96px);
   }
 
-  .start-templates {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+  .start-preview {
+    height: 132px;
   }
 
   .start-recent-card {

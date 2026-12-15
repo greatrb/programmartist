@@ -10,7 +10,7 @@
 // an eraser erases pixels and a path cannot say what it removed.
 
 import { ensureImages, getLoadedImage, itemsOfLayer, pressureScale, renderDocument, renderLayerToCanvas, renderToCanvas } from "./renderer.js";
-import { lockedUiRects } from "./ui-model.js";
+import { lockedUiRects, resolveValue } from "./ui-model.js";
 import { chooseExportScreen, drawUiPageOnCanvas } from "./ui-underlay.js";
 import { pdfUiOverlay, svgUiOverlay } from "./ui-compose.js";
 import { paintDocFor } from "./page.js";
@@ -415,30 +415,10 @@ function imageBytes(canvas) {
   return { width: canvas.width, height: canvas.height, rgb, alpha, hasAlpha };
 }
 
-export async function exportPDF(doc, options = {}) {
-  const resolved = paintForExport(doc, options.screenId);
-  doc = resolved.doc;
-  await ensureImages(doc);
-
-  const portrait = doc.canvas.height >= doc.canvas.width;
-  const sizes = {
-    a4: [595.28, 841.89],
-    a5: [419.53, 595.28],
-    letter: [612, 792],
-  };
-  const chosen = sizes[options.page] || sizes.a4;
-  const pageWidth = portrait ? chosen[0] : chosen[1];
-  const pageHeight = portrait ? chosen[1] : chosen[0];
-  const factor = Math.min(pageWidth / doc.canvas.width, pageHeight / doc.canvas.height);
-  const drawWidth = doc.canvas.width * factor;
-  const drawHeight = doc.canvas.height * factor;
-  const left = (pageWidth - drawWidth) / 2;
-  const bottom = (pageHeight - drawHeight) / 2;
-  const toX = (x) => left + x * factor;
-  const toY = (y) => pageHeight - bottom - y * factor;
-
+function createPdfStreams() {
   const states = new Map();
-  const stateName = (opacity, blend) => {
+  const images = [];
+  const stateFor = (opacity, blend) => {
     const rounded = Math.round(clamp(opacity, 0, 1) * 100) / 100;
     const mode = blend || "normal";
     if (rounded >= 1 && mode === "normal") return null;
@@ -448,16 +428,44 @@ export async function exportPDF(doc, options = {}) {
       state = { key, opacity: rounded, blend: mode, name: `GS${states.size + 1}` };
       states.set(key, state);
     }
-    return state.name;
+    return state;
   };
-
-  const images = [];
   const addImage = (canvas) => {
     if (!canvas) return null;
     const record = { name: `Im${images.length + 1}`, ...imageBytes(canvas) };
     images.push(record);
     return record;
   };
+  return { states, images, stateFor, addImage };
+}
+
+/** Per-page resource tracking: only the states and images a page uses. */
+function pageResources(streams) {
+  const usedStates = new Set();
+  const usedImages = new Set();
+  return {
+    usedStates,
+    usedImages,
+    stateFor(opacity, blend) {
+      const state = streams.stateFor(opacity, blend);
+      if (state) usedStates.add(state);
+      return state ? state.name : null;
+    },
+    addImage(canvas) {
+      const image = streams.addImage(canvas);
+      if (image) usedImages.add(image);
+      return image;
+    },
+  };
+}
+
+/** Append one screen's painted layers to a PDF content stream. */
+function appendPaintLayers(content, doc, resources, geometry, options = {}) {
+  const { pageHeight, factor, left, bottom } = geometry;
+  const toX = (x) => left + x * factor;
+  const toY = (y) => pageHeight - bottom - y * factor;
+  const drawWidth = doc.canvas.width * factor;
+  const drawHeight = doc.canvas.height * factor;
 
   const pdfPath = (points, closed) => {
     const n = points.length;
@@ -489,10 +497,11 @@ export async function exportPDF(doc, options = {}) {
     return out;
   };
 
-  const content = ["q"];
-  const background = parseColor(doc.canvas.background);
-  content.push(`${fmt(background[0])} ${fmt(background[1])} ${fmt(background[2])} rg`);
-  content.push(`${fmt(left)} ${fmt(bottom)} ${fmt(drawWidth)} ${fmt(drawHeight)} re f`);
+  if (options.background) {
+    const background = options.background;
+    content.push(`${fmt(background[0])} ${fmt(background[1])} ${fmt(background[2])} rg`);
+    content.push(`${fmt(left)} ${fmt(bottom)} ${fmt(drawWidth)} ${fmt(drawHeight)} re f`);
+  }
 
   const lockRects = lockedUiRects(doc);
   if (lockRects.length) {
@@ -512,20 +521,20 @@ export async function exportPDF(doc, options = {}) {
     const items = itemsOfLayer(doc, layer.id);
     if (!items.length) continue;
     const flatten = items.some((item) => item.kind !== "image" && item.tool === "eraser");
-    const layerState = stateName(layer.opacity, layer.blend);
+    const layerState = resources.stateFor(layer.opacity, layer.blend);
 
     content.push("q");
     if (layerState) content.push(`/${layerState} gs`);
 
     if (flatten) {
-      const picture = addImage(renderLayerToCanvas(doc, layer, flattenScale(doc, 4e6)));
+      const picture = resources.addImage(renderLayerToCanvas(doc, layer, flattenScale(doc, 4e6)));
       if (picture) {
         content.push(`q ${fmt(drawWidth)} 0 0 ${fmt(drawHeight)} ${fmt(left)} ${fmt(bottom)} cm /${picture.name} Do Q`);
       }
     } else {
       for (const item of items) {
         if (item.kind === "image") {
-          const picture = addImage(imageCanvasFor(item));
+          const picture = resources.addImage(imageCanvasFor(item));
           if (!picture) continue;
           const rect = item.rect;
           const x = toX(rect.x);
@@ -537,7 +546,7 @@ export async function exportPDF(doc, options = {}) {
         }
         const stroke = item;
         const alpha = exportAlpha(stroke);
-        const state = stateName(alpha, "normal");
+        const state = resources.stateFor(alpha, "normal");
         const color = parseColor(stroke.color);
         content.push("q");
         if (state) content.push(`/${state} gs`);
@@ -559,19 +568,127 @@ export async function exportPDF(doc, options = {}) {
     content.push("Q");
   }
   if (lockRects.length) content.push("Q");
+}
+
+export async function exportPDF(doc, options = {}) {
+  const resolved = paintForExport(doc, options.screenId);
+  doc = resolved.doc;
+  await ensureImages(doc);
+
+  const portrait = doc.canvas.height >= doc.canvas.width;
+  const sizes = {
+    a4: [595.28, 841.89],
+    a5: [419.53, 595.28],
+    letter: [612, 792],
+  };
+  const chosen = sizes[options.page] || sizes.a4;
+  const pageWidth = portrait ? chosen[0] : chosen[1];
+  const pageHeight = portrait ? chosen[1] : chosen[0];
+  const factor = Math.min(pageWidth / doc.canvas.width, pageHeight / doc.canvas.height);
+  const drawWidth = doc.canvas.width * factor;
+  const drawHeight = doc.canvas.height * factor;
+  const left = (pageWidth - drawWidth) / 2;
+  const bottom = (pageHeight - drawHeight) / 2;
+
+  const streams = createPdfStreams();
+  const resources = pageResources(streams);
+  const content = ["q"];
+  appendPaintLayers(content, doc, resources, { pageHeight, factor, left, bottom }, {
+    background: parseColor(doc.canvas.background),
+  });
   const uiLines = pdfUiOverlay(doc, {
     screenId: resolved.screenId,
     factor,
     left,
     bottom,
-    addImage,
-    stateFor: (opacity) => stateName(opacity, "normal"),
+    addImage: resources.addImage,
+    stateFor: resources.stateFor,
   });
-  const uiNeedsFonts = uiLines.length > 0;
-  if (uiNeedsFonts) content.push(...uiLines);
+  const usesFonts = uiLines.length > 0;
+  if (usesFonts) content.push(...uiLines);
   content.push("Q");
-  const contentStream = content.join("\n") + "\n";
+  return writePdf(streams, [
+    {
+      width: pageWidth,
+      height: pageHeight,
+      contentStream: content.join("\n") + "\n",
+      usesFonts,
+      resources,
+    },
+  ]);
+}
 
+/**
+ * One PDF with a page per visible screen, in board order. Each page is the
+ * screen's own size, with its painted layers fitted behind and its vector UI
+ * above them; the screen background fills the page.
+ */
+export async function exportScreensPDF(doc) {
+  if (!doc || !Array.isArray(doc.screens)) throw new Error("There are no screens to export.");
+  const screens = doc.screens.filter(
+    (screen) => screen && screen.visible !== false && screen.width > 0 && screen.height > 0,
+  );
+  if (!screens.length) throw new Error("There are no visible screens to export.");
+
+  const streams = createPdfStreams();
+  const pages = [];
+  for (const screen of screens) {
+    const paintDoc = paintDocFor(doc, screen.id);
+    if (paintDoc && Array.isArray(paintDoc.images)) await ensureImages(paintDoc);
+
+    const pageWidth = screen.width;
+    const pageHeight = screen.height;
+    const resources = pageResources(streams);
+    const content = ["q"];
+
+    const resolvedBackground = resolveValue(paintDoc.tokens || {}, screen.background);
+    const backgroundText = typeof resolvedBackground === "string" ? resolvedBackground.trim() : "";
+    if (backgroundText && backgroundText.toLowerCase() !== "transparent") {
+      const background = parseColor(backgroundText);
+      if (background[3] > 0) {
+        if (background[3] < 1) {
+          const state = resources.stateFor(background[3], "normal");
+          if (state) content.push(`/${state} gs`);
+        }
+        content.push(`${fmt(background[0])} ${fmt(background[1])} ${fmt(background[2])} rg`);
+        content.push(`0 0 ${fmt(pageWidth)} ${fmt(pageHeight)} re f`);
+      }
+    }
+
+    const paintWidth = paintDoc.canvas.width;
+    const paintHeight = paintDoc.canvas.height;
+    const factor = Math.min(pageWidth / paintWidth, pageHeight / paintHeight);
+    const left = (pageWidth - paintWidth * factor) / 2;
+    const bottom = (pageHeight - paintHeight * factor) / 2;
+    appendPaintLayers(content, paintDoc, resources, { pageHeight, factor, left, bottom }, {});
+
+    const uiLines = pdfUiOverlay(paintDoc, {
+      screenId: screen.id,
+      canvasWidth: pageWidth,
+      canvasHeight: pageHeight,
+      factor: 1,
+      left: 0,
+      bottom: 0,
+      addImage: resources.addImage,
+      stateFor: resources.stateFor,
+    });
+    const usesFonts = uiLines.length > 0;
+    if (usesFonts) content.push(...uiLines);
+    content.push("Q");
+
+    pages.push({
+      width: pageWidth,
+      height: pageHeight,
+      contentStream: content.join("\n") + "\n",
+      usesFonts,
+      resources,
+    });
+  }
+  return writePdf(streams, pages);
+}
+
+async function writePdf(streams, pages) {
+  const { states, images } = streams;
   for (const image of images) {
     const compressed = await deflateBytes(image.rgb);
     if (compressed) {
@@ -587,7 +704,11 @@ export async function exportPDF(doc, options = {}) {
     }
   }
 
-  let nextId = 5;
+  const encoder = new TextEncoder();
+  const pageCount = pages.length;
+  const pageIds = pages.map((_, index) => 3 + index);
+  const contentIds = pages.map((_, index) => 3 + pageCount + index);
+  let nextId = 3 + pageCount * 2;
   const stateIds = new Map();
   for (const state of states.values()) {
     stateIds.set(state.key, nextId);
@@ -600,7 +721,6 @@ export async function exportPDF(doc, options = {}) {
   }
   const total = nextId - 1;
 
-  const encoder = new TextEncoder();
   const chunks = [];
   let length = 0;
   const offsets = new Array(total + 1).fill(0);
@@ -626,44 +746,52 @@ export async function exportPDF(doc, options = {}) {
   end();
 
   begin(2);
-  write("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  write(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageCount} >>`);
   end();
 
-  const gsResources = [...stateIds.entries()]
-    .map(([key, id]) => {
-      const state = states.get(key);
-      return `/${state.name} ${id} 0 R`;
-    })
-    .join(" ");
-  const imageResources = imageIds
-    .map((ids, index) => `/${images[index].name} ${ids.image} 0 R`)
-    .join(" ");
+  const fontResources =
+    " /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> " +
+    "/F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> " +
+    "/F3 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> " +
+    "/F4 << /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >> >>";
 
-  begin(3);
-  const fontResources = uiNeedsFonts
-    ? " /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> " +
-      "/F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> " +
-      "/F3 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> " +
-      "/F4 << /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >> >>"
-    : "";
-  write(
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageWidth)} ${fmt(pageHeight)}] ` +
-      `/Resources << /ProcSet [/PDF /ImageC${uiNeedsFonts ? " /Text" : ""}] /ExtGState << ${gsResources} >> /XObject << ${imageResources} >>${fontResources} >> ` +
-      `/Contents 4 0 R >>`,
-  );
-  end();
+  pages.forEach((page, index) => {
+    const gsResources = [...stateIds.entries()]
+      .filter(([key]) => page.resources.usedStates.has(states.get(key)))
+      .map(([key, id]) => `/${states.get(key).name} ${id} 0 R`)
+      .join(" ");
+    const imageResources = imageIds
+      .map((ids, imageIndex) =>
+        page.resources.usedImages.has(images[imageIndex])
+          ? `/${images[imageIndex].name} ${ids.image} 0 R`
+          : "",
+      )
+      .filter(Boolean)
+      .join(" ");
+    begin(pageIds[index]);
+    write(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(page.width)} ${fmt(page.height)}] ` +
+        `/Resources << /ProcSet [/PDF /ImageC${page.usesFonts ? " /Text" : ""}] /ExtGState << ${gsResources} >> /XObject << ${imageResources} >>${
+          page.usesFonts ? fontResources : ""
+        } >> ` +
+        `/Contents ${contentIds[index]} 0 R >>`,
+    );
+    end();
+  });
 
-  const contentBytes = encoder.encode(contentStream);
-  const compressedContent = await deflateBytes(contentBytes);
-  const contentBody = compressedContent || contentBytes;
-
-  begin(4);
-  write(
-    `<< /Length ${contentBody.length}${compressedContent ? " /Filter /FlateDecode" : ""} >>\nstream\n`,
-  );
-  writeBytes(contentBody);
-  write("\nendstream");
-  end();
+  for (let index = 0; index < pages.length; index += 1) {
+    const page = pages[index];
+    const contentBytes = encoder.encode(page.contentStream);
+    const compressedContent = await deflateBytes(contentBytes);
+    const contentBody = compressedContent || contentBytes;
+    begin(contentIds[index]);
+    write(
+      `<< /Length ${contentBody.length}${compressedContent ? " /Filter /FlateDecode" : ""} >>\nstream\n`,
+    );
+    writeBytes(contentBody);
+    write("\nendstream");
+    end();
+  }
 
   for (const state of states.values()) {
     const id = stateIds.get(state.key);

@@ -16,7 +16,7 @@
   <rect x="24" y="24" width="1152" height="412" fill="none" stroke="#ede6d8" stroke-opacity="0.08" />
 
   <text x="56" y="66" font-family="Georgia, 'Times New Roman', serif" font-size="24" fill="#ede6d8">How a mark becomes a file</text>
-  <text x="56" y="92" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#978e80">Commands in, strokes out — and every export is the same replay.</text>
+  <text x="56" y="92" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#a79e90">Commands in, strokes out — Paint and Screens share one page, and every export is the same replay.</text>
 
   <!-- hand and agent -->
   <rect x="56" y="136" width="152" height="56" rx="4" fill="#191714" stroke="#ede6d8" stroke-opacity="0.14" />
@@ -50,8 +50,8 @@
   <!-- exports -->
   <rect x="1024" y="132" width="128" height="56" rx="4" fill="#191714" stroke="#ede6d8" stroke-opacity="0.14" />
   <text x="1040" y="156" font-family="Georgia, 'Times New Roman', serif" font-size="15" fill="#ede6d8">Exports</text>
-  <text x="1040" y="174" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#978e80">PNG · JPEG · Print</text>
-  <text x="1040" y="187" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#978e80">SVG · PDF</text>
+  <text x="1040" y="174" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#a79e90">PNG · JPEG · Print · SVG</text>
+  <text x="1040" y="187" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#a79e90">PDF · Screens PDF · HTML</text>
 
   <!-- .paint file -->
   <rect x="516" y="312" width="196" height="56" rx="4" fill="#191714" stroke="#b33a2b" stroke-opacity="0.6" stroke-width="1.4" />
@@ -76,5 +76,5 @@
   <path d="M608 276V312" fill="none" stroke="#b33a2b" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#tip-seal)" />
   <text x="618" y="300" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#b33a2b">serializes</text>
 
-  <text x="56" y="404" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" fill="#978e80">A command lands on the undo stack and in the visible log. A .paint file holds the strokes; every export replays it.</text>
+  <text x="56" y="404" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" fill="#a79e90">A command lands on the undo stack and in the visible log. One page holds strokes, layers, screens and tokens; every export replays it.</text>
 </svg>

@@ -159,6 +159,11 @@ page when it has one:
 - **PDF** — vector paint paths and vector UI content (text with standard
   Helvetica/Times fonts, rounded rectangles, embedded raster only for painted
   image fills) in the same order, with locked areas clipped out of the paint.
+- **Screens PDF** — one PDF with a page per visible screen in board order,
+  sized to that screen's `width × height` (`MediaBox` in points), with the
+  screen background filling the page, its own paint page fitted behind (locked
+  UI areas clipped out), and its vector UI drawn at 1:1 above. Hidden screens
+  are skipped and the file is named after the page.
 - **HTML/CSS** — the UI screens as sections, with each screen's paint page
   embedded as a base64 PNG behind it (`.screen-paint`, matched by
   `data-paint="<paintPageId>"` when screens use different pages). The handoff

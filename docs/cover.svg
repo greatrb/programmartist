@@ -80,16 +80,23 @@
     x="742"
     y="376"
     font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif"
-    font-size="17"
+    font-size="16"
     fill="#978e80"
-  >A stroke-native drawing document for a person and an agent.</text>
+  >Draw in Paint, build screens in Screens.</text>
   <text
     x="742"
     y="402"
     font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif"
-    font-size="17"
+    font-size="16"
     fill="#978e80"
-  >Five formats from one file. Every command is one undo step.</text>
+  >PNG, JPEG, Print, SVG, PDF, Screens PDF, HTML/CSS, SwiftUI.</text>
+  <text
+    x="742"
+    y="426"
+    font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif"
+    font-size="13"
+    fill="#a79e90"
+  >One page, two tools — every command is one undo step.</text>
 
   <g font-family="Georgia, 'Times New Roman', serif" font-size="12" fill="#12110f">
     <rect x="742" y="446" width="74" height="30" rx="2" fill="#f4eee1" />

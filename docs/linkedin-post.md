@@ -9,6 +9,10 @@ That one decision changes everything downstream. The same file can be a PNG, a
 that reopens every mark. An agent paints with the same commands a finger does, and
 everything it does is one undo step in the same drawing.
 
+The same page carries **Screens**: frames, stacks, text, buttons, tokens and
+components sit above the painted layers, and export as HTML/CSS, SwiftUI, a
+Screens PDF or a page bundle. Draw first, then build the interface around it.
+
 Two things were harder than I expected. The eraser: a path cannot say what it
 erased, so a layer with an eraser is flattened for SVG and PDF. And the undo: a
 script preview has to be a rehearsal, never the drawing it is replacing.

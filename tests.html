@@ -1779,6 +1779,66 @@
         assert(content.includes("BT /F1") && content.includes("Combined"), "the PDF content stream draws the UI text");
       });
 
+      await test("Screens PDF exports one page per visible screen at the screen's size", async () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false, name: "Screens PDF" });
+        page.screens[0].nodes.push({
+          id: "pdf-first",
+          type: "text",
+          text: "First page",
+          rect: { x: 24, y: 24, w: 240, h: 32 },
+          style: { color: "#00ff00", fontSize: "$size.title" },
+        });
+        page.screens.push({
+          id: "screen-second",
+          name: "Second",
+          width: 600,
+          height: 400,
+          background: "#ffffff",
+          nodes: [
+            {
+              id: "pdf-second",
+              type: "text",
+              text: "Second page",
+              rect: { x: 20, y: 20, w: 240, h: 32 },
+              style: { color: "#ff0000", fontSize: "$size.title" },
+            },
+          ],
+        });
+        page.screens.push({
+          id: "screen-hidden",
+          name: "Hidden",
+          width: 500,
+          height: 500,
+          background: "#000000",
+          visible: false,
+          nodes: [],
+        });
+        applyCommand(page, { op: "stroke", points: [[20, 500], [360, 500]], color: "#ff0000", width: 20 });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const result = await exportUiDocument(doc, "pdf");
+        const text = new TextDecoder("latin1").decode(new Uint8Array(await result.blob.arrayBuffer()));
+        assert(result.extension === "pdf" && result.blob.type === "application/pdf", "a PDF download");
+        assert(text.startsWith("%PDF-1.7") && text.includes("%%EOF"), "a real PDF");
+        assert(text.includes("/Type /Pages") && text.includes("/Count 2"), "one page per visible screen");
+        assert(text.includes("/MediaBox [0 0 390 844]"), "the first page is the first screen's size");
+        assert(text.includes("/MediaBox [0 0 600 400]"), "the second page is the second screen's size");
+        assert(!text.includes("/MediaBox [0 0 500 500]"), "hidden screens are skipped");
+        assert(text.includes("/Font << /F1") && text.includes("/Times-Roman"), "UI text carries font resources");
+        const overlay = pdfUiOverlay(doc, {
+          screenId: "screen-second",
+          canvasWidth: 600,
+          canvasHeight: 400,
+          factor: 1,
+          left: 0,
+          bottom: 0,
+          addImage: () => ({ name: "Im1" }),
+        }).join("\n");
+        assert(
+          overlay.includes("0 0 600 400 re W n") && overlay.includes("Second page"),
+          "the screen's UI is drawn at 1:1 on its page",
+        );
+      });
+
       await test("HTML/CSS and SwiftUI include the painted layers, with a UI-only option", () => {
         const page = createPageDocument({ width: 390, height: 844, starter: false });
         const screenId = page.screens[0].id;
@@ -2434,6 +2494,29 @@
           "a page with no painting has no painted PNG or screen-paint layer",
         );
         assert(blankFiles.has("empty.swift") && blankFiles.has("empty.ui"), "the bundle still has SwiftUI and .ui files");
+      });
+
+      await test("the brand tokens, mark and guidelines keep the printmaker identity", async () => {
+        const css = await (await fetch("css/styles.css")).text();
+        assert(
+          css.includes("--seal: #b33a2b") &&
+            css.includes("--prussian: #4a6fa5") &&
+            css.includes("--muted: #a79e90") &&
+            css.includes("--seal-text: #e69583"),
+          "the printmaker palette and accessible text roles are tokens",
+        );
+        assert(css.includes("--touch: 44px") && css.includes("prefers-reduced-motion"), "shared touch and motion rules");
+        const html = await (await fetch("index.html")).text();
+        assert(
+          html.includes('class="brand" aria-label="Paint"') && html.includes('<span class="mode-label">Screens</span>'),
+          "the top bar carries the Paint mark and labeled Paint/Screens modes",
+        );
+        assert(!/user-scalable\s*=\s*no/.test(html), "the viewport does not disable zoom");
+        const brand = await (await fetch("docs/brand-guidelines.md")).text();
+        assert(
+          brand.includes("One paper for two painters") && brand.includes("#b33a2b") && brand.includes("#4a6fa5"),
+          "brand guidelines record the tagline, palette and modes",
+        );
       });
 
       window.__paintTests = { passed, failed };

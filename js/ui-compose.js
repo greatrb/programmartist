@@ -34,10 +34,8 @@ function colorText(tokens, value, fallback) {
   return typeof resolved === "string" && resolved.trim() ? resolved : fallback;
 }
 
-export function uiScreenTransform(doc, screen) {
-  if (!doc || !doc.canvas || !screen || !(screen.width > 0) || !(screen.height > 0)) return null;
-  const canvasW = doc.canvas.width;
-  const canvasH = doc.canvas.height;
+function fitTransform(canvasW, canvasH, screen) {
+  if (!(canvasW > 0) || !(canvasH > 0) || !screen || !(screen.width > 0) || !(screen.height > 0)) return null;
   const scale = Math.min(canvasW / screen.width, canvasH / screen.height);
   if (!(scale > 0)) return null;
   return {
@@ -45,6 +43,11 @@ export function uiScreenTransform(doc, screen) {
     ox: (canvasW - screen.width * scale) / 2,
     oy: (canvasH - screen.height * scale) / 2,
   };
+}
+
+export function uiScreenTransform(doc, screen) {
+  if (!doc || !doc.canvas) return null;
+  return fitTransform(doc.canvas.width, doc.canvas.height, screen);
 }
 
 /**
@@ -403,15 +406,19 @@ function pdfNode(node, ctx, inheritedColor) {
 
 /**
  * Content-stream lines for the chosen UI screen above the painted layers in
- * the PDF page. options: { screenId, factor, left, bottom, addImage, stateFor }.
+ * the PDF page. options: { screenId, factor, left, bottom, addImage, stateFor,
+ * canvasWidth, canvasHeight }. canvasWidth/canvasHeight override the fitted
+ * page size (the Screens PDF uses the screen's own size).
  */
 export function pdfUiOverlay(doc, options = {}) {
   if (!doc || !doc.canvas || !Array.isArray(doc.screens)) return [];
   const screen = chooseExportScreen(doc, options.screenId);
   if (!screen) return [];
-  const transform = uiScreenTransform(doc, screen);
+  const canvasWidth = options.canvasWidth > 0 ? options.canvasWidth : doc.canvas.width;
+  const canvasHeight = options.canvasHeight > 0 ? options.canvasHeight : doc.canvas.height;
+  const transform = fitTransform(canvasWidth, canvasHeight, screen);
   if (!transform) return [];
-  const canvasH = doc.canvas.height;
+  const canvasH = canvasHeight;
   const factor = options.factor;
   const left = options.left;
   const bottom = options.bottom;

@@ -7,7 +7,7 @@ or the Apple Pencil, drive the same drawing from an agent, and export it as PNG,
 JPEG, Print, SVG, PDF or the `.paint` file itself — which reopens every stroke, not
 a picture of them. Switch to **Screens** in the top bar to build interfaces from
 frames, stacks, text, buttons, images and tokens, with reusable components and
-variants, exported as HTML/CSS and SwiftUI.
+variants, exported as HTML/CSS, SwiftUI, Screens PDF or a page bundle.
 
 **Repo:** [greatrb/paint](https://github.com/greatrb/paint) ·
 **Live:** [paint-17lh.freemilk.app](https://paint-17lh.freemilk.app/)
@@ -61,7 +61,7 @@ prove that.
 | **Recent colours** | The Brush sheet shows a Recent row of the last eight colours used to paint, selected from the palette or custom picker, or picked with the Eyedropper — newest first without duplicates. Tapping a recent swatch makes it the current colour, and the row persists across reloads on the device. |
 | **Shape tools** | Line, Rectangle and Ellipse sit beside Curve in the dock. Drag on the paper for a live brush-matched preview; release to commit one undoable sampled pen stroke — lines open, rectangles and ellipses closed — with locks, symmetry, exports and image fills applying as to any other stroke. |
 | **A finger or the Pencil** | One finger draws, two fingers pan and zoom, the Pencil varies width with pressure, and a palm that lands while the Pencil is down is ignored. The live stroke is rehearsed over a copy of the paper, so a translucent brush and the eraser look right before you lift. |
-| **Layers** | Add, hide, lock, fade, blend and delete. Each layer says who made it: Human or AI. A locked layer refuses the agent. |
+| **Layers** | Add, hide, lock, fade, blend, duplicate and delete. Each layer says who made it: Human or AI. A locked layer refuses the agent. Duplicating a layer copies its properties, strokes and pictures directly above it as one undo step. |
 | **Guides** | A grid, thirds and the centre for alignment, and symmetry (vertical, horizontal, both, or Radial with 4, 6 or 8 repeats around the page centre) that mirrors or rotates every stroke as it is drawn. Radial copies are ordinary strokes on the same layer, undo with the original, and flow through locks, exports and image fills; the axes are guide lines on the overlay and are never exported. |
 | **Undo and redo** | Every mark, from either painter, is one step back. |
 | **Exports** | PNG at 1×, 2× or 3×; JPEG at the quality you choose; a 300 dpi print on A4, A5 or Letter; SVG with one `<path>` per stroke; a vector PDF page; the `.paint` file itself. |
@@ -136,7 +136,7 @@ is part of the same page, one undo stack and one autosave.
   paint page — a copy of the painting it shows, or a blank page — chosen from
   **Screens → Document → Paint page for this screen**. Paint mode edits the
   active screen's paint page; the Screens board, Presentation, image fills and
-  every PNG, JPEG, Print, SVG, PDF, HTML/CSS, SwiftUI and Page bundle export
+  every PNG, JPEG, Print, SVG, PDF, Screens PDF, HTML/CSS, SwiftUI and Page bundle export
   composite each screen over its own painting. Switching a screen back to
   **Shared painting** leaves its old paint page available for reuse, and every
   painting and screen binding stays in the one page document and undo stack.
@@ -173,7 +173,9 @@ A `.ui` file holds design **tokens** (colour, spacing, radius, type size, font),
 screen, preview and export follows.
 
 - **Draw the layout.** Tap a node on the stage to select it, drag to move, drag
-  the corner handle to resize. The dock adds Text, Button, Stack, Frame, Rect and
+  the corner handle to resize. With a node selected, arrow keys nudge it by one
+  pixel (ten with Shift), while stack children stay put and locked nodes and
+  their descendants refuse. The dock adds Text, Button, Stack, Frame, Rect and
   Image; the inspector edits content, geometry, appearance, stack layout and type.
 - **Smart guides.** While dragging or resizing a top-level node or a frame child,
   seal-red alignment guides appear and the node snaps within 6 px when its edges
@@ -191,7 +193,9 @@ screen, preview and export follows.
   SwiftUI for the active screen, ready to copy.
 - **Exports.** HTML/CSS as one self-contained page (tokens as CSS custom
   properties, stacks as flexbox), SwiftUI as one Swift file (token constants,
-  a view per component variant, a view per screen, `#Preview`), the `.ui`
+  a view per component variant, a view per screen, `#Preview`), **Screens PDF**
+  — one PDF with a page per visible screen in board order, each page sized to
+  that screen with its painted layers fitted behind the vector UI — the `.ui`
   document itself, and **Page bundle** — one zip with `index.html`,
   `styles.css`, the painted layers as `painted-layers.png` (and one PNG per
   paint page when screens have their own) referenced by the HTML, the SwiftUI
@@ -294,14 +298,18 @@ its own key on the same device shelf as the painting.
 ## Design
 
 The studio is a printmaker's table: ink-black chrome, a warm sheet, letterpress
-labels. Seal red is the hand; Prussian blue is the agent. The selected brush is
-the one place the chrome turns to paper — a paper tab in a tray of ink — so the
-drawing stays the only colour on screen.
+labels. Seal red is the hand; Prussian blue is the agent. Paint is the product
+mark — **Paint** and **Screens** are labelled modes on the same page. The
+selected brush is the one place the chrome turns to paper — a paper tab in a
+tray of ink — so the drawing and the screens stay the only colour on screen.
 
 The type is two families with two jobs: New York for the title, the sheets and
-the wordmark; SF for labels, data and controls. No gradients, no glass, no
-rainbow of format badges. The cover and the architecture above are drawn as SVG
-in the same palette, from the same direction.
+the wordmark; SF for labels, data and controls. Controls use a 4/8 spacing
+rhythm, a shared radius and elevation scale, and 44px touch targets. No
+gradients, no glass, no rainbow of format badges. The cover, the architecture
+and the app icon are drawn as SVG in the same palette, from the same direction.
+The full brand rules — lockup, palette roles, type, icons, motion, voice and
+assets — live in [`docs/brand-guidelines.md`](docs/brand-guidelines.md).
 
 ## Run it
 
@@ -325,17 +333,21 @@ Chromium, then drives the studio: an agent stroke must repaint the paper and be
 autosaved, a 50 px finger must paint, and a PDF must come out whole. It then
 switches to Screens, adds a node through `window.uiAgent`, checks that the stage
 repaints, that the `.ui` document is autosaved under its own key, and that the
-HTML/CSS and SwiftUI exports come out of the live document.
+HTML/CSS, SwiftUI and Screens PDF exports come out of the live document.
 
 `tests.html` covers the format (v2 and the v1 migration), undo, the command
 protocol, the lock, pressure, the replay, watercolour and chalk, print, SVG, PDF,
 PNG, symmetry, render determinism and the example script — plus the `.ui` model,
 tokens, variants and instances, stack layout, every `uiAgent` command, script
-replay, both Screens exports, smart guides and snapping, rearranging layers and
+replay, the Screens exports and the multi-page Screens PDF, smart guides and snapping, rearranging layers and
 screens, the curve pen's sampling and gestures, the shape tools, radial symmetry
 repeats and rotated petal copies, per-screen paint pages and their reuse, the
 start screen page sizes and template designs, the eyedropper and recent
-colours, the Page bundle zip and Presentation mode's viewer and navigation.
+colours, duplicating layers, nudging nodes with the arrow keys, the Page bundle
+zip and Presentation mode's viewer and navigation. The headless run also checks
+the Paint mark and labeled mode switch, 44px chrome targets, AA contrast tokens,
+the docked view toggle, focused sheet dialogs and the start screen's back
+action.
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the checks on
 every push. The live site above is the FreeMilk public site: tap **Publish** in
@@ -347,6 +359,8 @@ the person who published it can see.
 | Path | What it is |
 | --- | --- |
 | `index.html`, `css/styles.css` | the studio: top bar, paper, brush tray, sheets |
+| `docs/brand-guidelines.md` | Paint's brand rules: lockup, palette, type, icons, motion, voice and assets |
+| `css/builder.css`, `css/start.css`, `css/presentation.css` | Screens, start screen and Presentation styles |
 | `js/document.js` | the `.paint` model (v2), validation, migration, undo and redo |
 | `js/page.js` | the one-page model, shared and per-screen paint pages, legacy merge, `PageStore` for both modes |
 | `js/start-screen.js`, `js/templates.js`, `js/recents.js`, `css/start.css` | the start screen, page templates and recent pages |
@@ -356,7 +370,7 @@ the person who published it can see.
 | `js/tools.js` | pointer events, brushes, curve pen, guides, symmetry, pan and zoom |
 | `js/curve.js` | the curve pen's handles and Bézier sampling into ordinary stroke points |
 | `js/shapes.js` | Line, Rectangle and Ellipse sampling into open or closed stroke points |
-| `js/export.js` | PNG, JPEG, Print, SVG, PDF, `.paint` |
+| `js/export.js` | PNG, JPEG, Print, SVG, PDF and Screens PDF |
 | `js/agent.js` | `window.paintAgent`, the command log, the import replay |
 | `js/demo.js` | the example drawing, as a command script |
 | `js/ai.js` | the Ask AI panel and the picture providers |
@@ -365,7 +379,7 @@ the person who published it can see.
 | `js/ui-model.js` | the `.ui` model, tokens, components/variants, stack layout, `UiStore` |
 | `js/ui-preview.js` | the builder preview and smart-guide layer: the same CSS mapping the HTML export uses |
 | `js/snap.js` | smart guides and snapping geometry for dragging and resizing nodes |
-| `js/ui-export.js` | HTML/CSS, SwiftUI, `.ui` and Page bundle exports |
+| `js/ui-export.js` | HTML/CSS, SwiftUI, Screens PDF, `.ui` and Page bundle exports |
 | `js/zip.js` | the dependency-free ZIP writer for the Page bundle |
 | `js/ui-agent.js` | `window.uiAgent` and the `.ui` command protocol |
 | `js/ui-main.js` | the Screens chrome: stage, selection, inspector, library, tokens, code handoff |

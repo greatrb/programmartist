@@ -178,8 +178,8 @@ A page has one lock model shared by Paint and Screens:
   canvas and the paint exports (PNG, JPEG, Print, SVG, PDF) clip paint out of
   the composited area.
 - **Visibility**: `visible: false` on a screen or frame hides it from the
-  Screens preview, the Paint underlay and the HTML/CSS and SwiftUI exports.
-  Locked items cannot be hidden until they are unlocked.
+  Screens preview, the Paint underlay, the Screens PDF and the HTML/CSS and
+  SwiftUI exports. Locked items cannot be hidden until they are unlocked.
 
 The unified Layers panel (in the Paint Layers button and the Screens dock's
 Layers button) lists the painted layers and the UI screens and frames together,
@@ -207,6 +207,12 @@ tab appear in it.
   `ZStack(alignment: .topLeading)`; stacks use `VStack`/`HStack`. When the page
   has painted layers they are embedded as a base64 PNG scaled to fit behind the
   screen content; `uiOnly: true` leaves them out.
+- **Screens PDF** — one PDF with a page per visible screen in board order. Each
+  page is the screen's own size in points (`[0 0 width height]`), filled with
+  the screen background, with that screen's painted layers fitted behind (locked
+  UI areas clipped out) and its vector UI — text with the same standard
+  Helvetica/Times fonts, rounded rectangles, embedded rasters only for painted
+  image fills — drawn at 1:1 above. Hidden screens are skipped.
 - **Page bundle** — one `.zip` built in plain JS (stored entries, no
   dependencies): `index.html` linking `styles.css`, `painted-layers.png`
   referenced by the HTML and CSS when the page has painted layers and the scope

@@ -20,6 +20,19 @@
   display: none;
 }
 
+.presentation:not([hidden]) {
+  animation: presentation-in var(--dur) var(--ease-out);
+}
+
+@keyframes presentation-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .presentation-head {
   flex: 0 0 auto;
   display: flex;
@@ -31,19 +44,19 @@
 .presentation-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
 }
 
 .presentation-seal {
-  width: 28px;
-  height: 28px;
-  border-radius: 2px;
-  font-size: 17px;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-xs);
+  font-size: 18px;
 }
 
 .presentation-wordmark {
-  font: 500 19px/1 var(--serif);
+  font: 500 20px/1 var(--serif);
   letter-spacing: -0.01em;
   color: var(--text);
   flex: 0 0 auto;
@@ -54,7 +67,7 @@
   padding-left: 10px;
   border-left: 1px solid var(--line);
   color: var(--text-soft);
-  font: 500 13px/1.2 var(--sans);
+  font: 500 13.5px/1.25 var(--sans);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -69,7 +82,7 @@
   min-height: 0;
   display: grid;
   place-items: center;
-  padding: 16px 0 10px;
+  padding: 16px 0 12px;
   overflow: hidden;
 }
 
@@ -77,9 +90,9 @@
   display: block;
   max-width: 100%;
   max-height: 100%;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--paper);
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-sheet);
 }
 
 .presentation-foot {
@@ -91,12 +104,12 @@
 .presentation-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px;
-  border-radius: 999px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--ink-2);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-lg);
 }
 
 .presentation-pill[hidden] {
@@ -104,29 +117,29 @@
 }
 
 .presentation-pill button {
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
+  height: var(--touch);
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
-  font: 600 12px/1 var(--sans);
+  font: 600 13px/1 var(--sans);
   color: var(--text-soft);
   background: transparent;
-  transition: background 0.16s var(--ease), color 0.16s var(--ease);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
 .presentation-pill button:hover:not(:disabled) {
-  background: rgba(237, 230, 216, 0.08);
+  background: rgba(237, 230, 216, 0.09);
   color: var(--text);
 }
 
 .presentation-pill button:disabled {
-  opacity: 0.28;
+  opacity: 0.38;
   cursor: default;
 }
 
 .presentation-counter {
-  padding: 0 8px;
-  font: 600 11.5px/1 var(--sans);
+  padding: 0 10px;
+  font: 600 12px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
@@ -135,7 +148,6 @@
 body.presentation-open > .topbar,
 body.presentation-open > main,
 body.presentation-open > footer,
-body.presentation-open > .quick-visibility,
 body.presentation-open > .curve-bar,
 body.presentation-open > .return-bar,
 body.presentation-open > .sheet,

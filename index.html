@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="theme-color" content="#12110f" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -12,25 +12,25 @@
     <meta name="apple-mobile-web-app-title" content="Paint" />
     <meta
       name="description"
-      content="Paint: one paper for two painters. Draw with a finger or the Apple Pencil, drive it from an agent, and export PNG, JPEG, SVG, PDF or the .paint file itself."
+      content="Paint: one paper for two painters. Draw with a finger or the Apple Pencil, build screens in Screens, and export PNG, JPEG, Print, SVG, PDF, Screens PDF, HTML/CSS, SwiftUI or the page itself."
     />
-    <title>Paint</title>
+    <title>Paint — one paper for two painters</title>
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="icon" href="icon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="icon.svg" />
     <link rel="stylesheet" href="css/styles.css" />
     <link rel="stylesheet" href="css/builder.css" />
     <link rel="stylesheet" href="css/start.css" />
     <link rel="stylesheet" href="css/presentation.css" />
-  </head>
+      <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+</head>
   <body data-mode="paint">
     <header class="topbar">
       <div class="topbar-pane" id="pane-paint">
-        <button class="icon-btn" id="btn-menu" type="button" aria-label="Document menu">
+        <button class="icon-btn topbar-menu" id="btn-menu" type="button" aria-label="Document menu">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
         </button>
-        <div class="brand" aria-hidden="true">
-          <span class="seal">P</span>
+        <div class="brand" aria-label="Paint">
+          <span class="seal" aria-hidden="true">P</span>
           <span class="wordmark">Paint</span>
         </div>
         <div class="doc-block">
@@ -39,18 +39,20 @@
           <span class="presence-line" id="paint-presence" hidden></span>
         </div>
         <div class="mode-switch" role="tablist" aria-label="Mode">
-          <button type="button" data-mode="paint" class="is-on" aria-label="Paint" title="Paint">
+          <button type="button" data-mode="paint" role="tab" aria-selected="true" class="is-on" aria-label="Paint" title="Paint">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4.5 20.5c0-3.5 1.8-6.5 4.4-9.4l6.9 6.9c-2.9 2.6-5.9 4.5-9.4 4.5a1.9 1.9 0 0 1-1.9-2Z" />
               <path d="m10.4 9.8 7.3-6.3 2.8 2.8-6.3 7.3" />
             </svg>
+            <span class="mode-label">Paint</span>
           </button>
-          <button type="button" data-mode="builder" aria-label="Screens" title="Screens">
+          <button type="button" data-mode="builder" role="tab" aria-selected="false" aria-label="Screens" title="Screens">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
               <path d="M3.5 9h17" />
               <path d="M9 9v10.5" />
             </svg>
+            <span class="mode-label">Screens</span>
           </button>
         </div>
         <div class="topbar-actions">
@@ -68,18 +70,18 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.6L12 12.2 3.5 7.6 12 3Z" /><path d="m4 12.4 8 4.3 8-4.3" /><path d="m4 16.7 8 4.3 8-4.3" /></svg>
             <span class="badge" id="layer-count">1</span>
           </button>
-          <button class="icon-btn primary" id="btn-export" type="button" aria-label="Export">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V3.6" /><path d="m7.4 8.2 4.6-4.6 4.6 4.6" /><path d="M5 14v4.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V14" /></svg>
-          </button>
         </div>
+        <button class="icon-btn primary topbar-export" id="btn-export" type="button" aria-label="Export">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V3.6" /><path d="m7.4 8.2 4.6-4.6 4.6 4.6" /><path d="M5 14v4.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V14" /></svg>
+        </button>
       </div>
       <div class="topbar-pane" id="pane-builder" hidden>
-        <button class="icon-btn" id="ui-btn-menu" type="button" aria-label="Document menu">
+        <button class="icon-btn topbar-menu" id="ui-btn-menu" type="button" aria-label="Document menu">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
         </button>
-        <div class="brand" aria-hidden="true">
-          <span class="seal ui-seal">S</span>
-          <span class="wordmark">Screens</span>
+        <div class="brand" aria-label="Paint">
+          <span class="seal" aria-hidden="true">P</span>
+          <span class="wordmark">Paint</span>
         </div>
         <div class="doc-block">
           <span class="doc-name" id="ui-doc-name">Untitled</span>
@@ -87,18 +89,20 @@
           <span class="presence-line" id="ui-presence" hidden></span>
         </div>
         <div class="mode-switch" role="tablist" aria-label="Mode">
-          <button type="button" data-mode="paint" aria-label="Paint" title="Paint">
+          <button type="button" data-mode="paint" role="tab" aria-selected="false" aria-label="Paint" title="Paint">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4.5 20.5c0-3.5 1.8-6.5 4.4-9.4l6.9 6.9c-2.9 2.6-5.9 4.5-9.4 4.5a1.9 1.9 0 0 1-1.9-2Z" />
               <path d="m10.4 9.8 7.3-6.3 2.8 2.8-6.3 7.3" />
             </svg>
+            <span class="mode-label">Paint</span>
           </button>
-          <button type="button" data-mode="builder" class="is-on" aria-label="Screens" title="Screens">
+          <button type="button" data-mode="builder" role="tab" aria-selected="true" class="is-on" aria-label="Screens" title="Screens">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
               <path d="M3.5 9h17" />
               <path d="M9 9v10.5" />
             </svg>
+            <span class="mode-label">Screens</span>
           </button>
         </div>
         <div class="topbar-actions">
@@ -112,10 +116,10 @@
           <button class="icon-btn" id="ui-btn-redo" type="button" aria-label="Redo" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6 4.5 4.5L16 15" /><path d="M20.5 10.5H11a5.5 5.5 0 0 0 0 11h2" /></svg>
           </button>
-          <button class="icon-btn primary" id="ui-btn-export" type="button" aria-label="Export">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V3.6" /><path d="m7.4 8.2 4.6-4.6 4.6 4.6" /><path d="M5 14v4.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V14" /></svg>
-          </button>
         </div>
+        <button class="icon-btn primary topbar-export" id="ui-btn-export" type="button" aria-label="Export">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V3.6" /><path d="m7.4 8.2 4.6-4.6 4.6 4.6" /><path d="M5 14v4.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V14" /></svg>
+        </button>
       </div>
     </header>
 
@@ -150,11 +154,20 @@
           <input type="range" id="opacity-slider" min="5" max="100" step="1" aria-label="Brush opacity" />
           <output class="pill-value" id="opacity-value">100</output>
         </label>
-        <button class="swatch" id="btn-color" type="button" aria-label="Colour"></button>
-        <button class="ai-btn" id="btn-ai" type="button" aria-label="AI">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" /><path d="m18.5 15.5.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z" /></svg>
-          <span>AI</span>
-        </button>
+        <div class="control-actions">
+          <button class="swatch" id="btn-color" type="button" aria-label="Colour"></button>
+          <div class="quick-slot" id="quick-slot-paint">
+            <button class="quick-visibility" id="btn-quick-visibility" type="button" aria-pressed="true" aria-label="Hide UI layout" title="Hide the UI layout in Paint">
+              <svg class="qv-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></svg>
+              <svg class="qv-eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.6 19.6 20" /><path d="M9.6 6.2A9.6 9.6 0 0 1 12 5.8c6 0 9.5 6.2 9.5 6.2a17 17 0 0 1-2.8 3.4" /><path d="M6.4 8.3A16.6 16.6 0 0 0 2.5 12S6 18.2 12 18.2a9.4 9.4 0 0 0 3.4-.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
+              <span class="quick-visibility-label" id="quick-visibility-label">UI</span>
+            </button>
+          </div>
+          <button class="ai-btn" id="btn-ai" type="button" aria-label="AI">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" /><path d="m18.5 15.5.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z" /></svg>
+            <span>AI</span>
+          </button>
+        </div>
       </div>
     </footer>
 
@@ -171,15 +184,12 @@
         </div>
       </div>
       <footer class="dock builder-dock">
-        <div class="node-row" id="node-row" role="toolbar" aria-label="Add nodes and tools"></div>
+        <div class="builder-dock-row">
+          <div class="node-row" id="node-row" role="toolbar" aria-label="Add nodes and tools"></div>
+          <div class="quick-slot" id="quick-slot-builder"></div>
+        </div>
       </footer>
     </main>
-
-    <button class="quick-visibility" id="btn-quick-visibility" type="button" aria-pressed="true" aria-label="Hide UI layout" title="Hide the UI layout in Paint">
-      <svg class="qv-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></svg>
-      <svg class="qv-eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.6 19.6 20" /><path d="M9.6 6.2A9.6 9.6 0 0 1 12 5.8c6 0 9.5 6.2 9.5 6.2a17 17 0 0 1-2.8 3.4" /><path d="M6.4 8.3A16.6 16.6 0 0 0 2.5 12S6 18.2 12 18.2a9.4 9.4 0 0 0 3.4-.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
-      <span class="quick-visibility-label" id="quick-visibility-label">UI</span>
-    </button>
 
     <div class="scrim" id="scrim" hidden></div>
 
@@ -272,6 +282,7 @@
         </label>
         <div class="button-row">
           <button class="btn ghost" id="layer-lock" type="button">Lock</button>
+          <button class="btn ghost" id="layer-duplicate" type="button">Duplicate layer</button>
           <button class="btn ghost danger" id="layer-delete" type="button">Delete layer</button>
         </div>
       </div>
@@ -649,7 +660,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
       </div>
-      <p class="hint">HTML/CSS is one self-contained page, SwiftUI is one Swift file with tokens, component views and screens, .ui is the document itself, and Page bundle is one zip with index.html, styles.css, the painted PNG, SwiftUI, .ui and a README.</p>
+      <p class="hint">HTML/CSS is one self-contained page, SwiftUI is one Swift file with tokens, component views and screens, Screens PDF is one PDF with a page per visible screen sized to the screen, .ui is the document itself, and Page bundle is one zip with index.html, styles.css, the painted PNG, SwiftUI, .ui and a README.</p>
       <div class="field ui-scope-field">
         <span class="field-label">Include</span>
         <div class="seg" id="ui-export-scope">
@@ -724,13 +735,16 @@
       </div>
     </section>
 
-    <section class="start-screen" id="start-screen" role="dialog" aria-modal="true" aria-labelledby="start-title" hidden>
+    <section class="start-screen" id="start-screen" role="dialog" aria-modal="true" aria-labelledby="start-title" tabindex="-1" hidden>
       <header class="start-head">
         <div class="start-brand">
           <span class="seal start-seal" aria-hidden="true">P</span>
-          <h1 class="wordmark start-wordmark" id="start-title">Paint</h1>
+          <div class="start-brand-copy">
+            <h1 class="wordmark start-wordmark" id="start-title">Paint</h1>
+            <p class="start-tagline">One paper for two painters</p>
+          </div>
         </div>
-        <p class="start-tagline">One page, two tools</p>
+        <p class="start-sub">One page, two tools — draw in Paint, then build the screens in Screens.</p>
       </header>
       <div class="start-scroll">
         <div class="seg start-tabs" id="start-tabs" role="tablist" aria-label="Start a page">

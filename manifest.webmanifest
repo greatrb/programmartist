@@ -1,7 +1,7 @@
 {
-  "name": "Paint",
+  "name": "Paint — one paper for two painters",
   "short_name": "Paint",
-  "description": "One paper for two painters: draw by hand or from an agent, then export PNG, JPEG, Print, SVG, PDF or the .paint file itself.",
+  "description": "One paper for two painters: draw in Paint, build screens in Screens, then export PNG, JPEG, Print, SVG, PDF, Screens PDF, HTML/CSS, SwiftUI or the page itself.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
@@ -9,7 +9,7 @@
   "orientation": "any",
   "background_color": "#12110f",
   "theme_color": "#12110f",
-  "categories": ["graphics", "productivity", "art"],
+  "categories": ["graphics", "productivity", "art", "design"],
   "icons": [
     {
       "src": "icon.svg",
