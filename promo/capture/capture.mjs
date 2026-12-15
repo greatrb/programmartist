@@ -92,6 +92,14 @@ async function main() {
     /* ------------------------------------------------- paint replay */
     try {
       await settle(page, 300);
+      // Hide the UI layout under the strokes first, so the painting is the star
+      // of every Paint shot (the Screens half still composites in Screens).
+      await page.evaluate(() => {
+        const quick = document.getElementById("btn-quick-visibility");
+        const label = `${quick?.getAttribute("title") || ""} ${quick?.getAttribute("aria-label") || ""}`;
+        if (quick && /hide/i.test(label)) quick.click();
+      });
+      await settle(page, 120);
       await page.evaluate(() => document.getElementById("btn-menu")?.click());
       await page.waitForTimeout(250);
       await page.evaluate(() => document.getElementById("btn-demo")?.click());
@@ -119,13 +127,6 @@ async function main() {
       await page.evaluate(() => document.getElementById("scrub-keep")?.click());
       await page.waitForFunction(() => document.getElementById("scrubber").hidden === true, null, {
         timeout: 5000,
-      });
-      await settle(page, 150);
-      // Hide the UI layout under the strokes for a clean landscape shot.
-      await page.evaluate(() => {
-        const quick = document.getElementById("btn-quick-visibility");
-        const label = `${quick?.getAttribute("title") || ""} ${quick?.getAttribute("aria-label") || ""}`;
-        if (quick && /hide/i.test(label)) quick.click();
       });
       await settle(page, 150);
       manifest.stills.paintFinal = await shot(page, "paint-final.jpg");
@@ -253,36 +254,61 @@ async function main() {
       await settle(page, 420);
       manifest.stills.screensPage = await shot(page, "screens-page.jpg");
 
-      // Drag a node part-way and take the shot while the guides are showing.
-      const candidate = await page.evaluate(() => {
-        const nodes = [...document.querySelectorAll("#builder-board [data-node-id]")];
-        for (const node of nodes) {
-          const rect = node.getBoundingClientRect();
-          if (
-            rect.width >= 36 &&
-            rect.height >= 20 &&
-            rect.left > 80 &&
-            rect.right < window.innerWidth - 340 &&
-            rect.top > 70 &&
-            rect.bottom < window.innerHeight - 130
-          ) {
-            return { id: node.dataset.nodeId, rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } };
+      // Drag a node until it lines up with another node's edge and take the
+      // shot while the smart guides are showing, before releasing the mouse.
+      const nodes = await page.evaluate(() =>
+        [...document.querySelectorAll("#builder-board [data-node-id]")]
+          .map((node) => {
+            const r = node.getBoundingClientRect();
+            return { id: node.dataset.nodeId, x: r.x, y: r.y, w: r.width, h: r.height };
+          })
+          .filter(
+            (n) =>
+              n.w >= 24 &&
+              n.h >= 14 &&
+              n.x > 60 &&
+              n.y > 60 &&
+              n.x + n.w < window.innerWidth - 120 &&
+              n.y + n.h < window.innerHeight - 120,
+          ),
+      );
+      let guideDone = false;
+      for (const cand of nodes.slice(0, 5)) {
+        if (guideDone) break;
+        const other = nodes.find(
+          (n) => n.id !== cand.id && (Math.abs(n.x - cand.x) > 8 || Math.abs(n.y - cand.y) > 8),
+        );
+        const cx = cand.x + cand.w / 2;
+        const cy = cand.y + cand.h / 2;
+        let tx = cx;
+        let ty = cy + 24;
+        if (other) {
+          const dx = other.x + other.w / 2 - cx;
+          const dy = other.y - cand.y;
+          if (Math.abs(dx) > 6 && Math.abs(dx) < 220) {
+            tx = cx + dx;
+            ty = cy + (Math.abs(dy) > 40 ? Math.sign(dy) * 22 : 22);
           }
         }
-        return null;
-      });
-      if (candidate) {
-        const cx = candidate.rect.x + candidate.rect.w / 2;
-        const cy = candidate.rect.y + candidate.rect.h / 2;
+        if (tx < 80 || tx > 1440 - 400) continue;
         await page.mouse.move(cx, cy);
         await page.mouse.down();
-        await page.mouse.move(cx + 42, cy + 24, { steps: 10 });
-        await settle(page, 90);
-        manifest.stills.screensGuide = await shot(page, "screens-guide.jpg");
-        await page.mouse.move(cx + 48, cy + 28, { steps: 4 });
+        await page.mouse.move(tx, ty, { steps: 14 });
+        await settle(page, 110);
+        const now = await page.evaluate((id) => {
+          const el = document.querySelector(`#builder-board [data-node-id="${id}"]`);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { x: r.x, y: r.y };
+        }, cand.id);
+        if (now && (Math.abs(now.x - cand.x) > 3 || Math.abs(now.y - cand.y) > 3)) {
+          manifest.stills.screensGuide = await shot(page, "screens-guide.jpg");
+          guideDone = true;
+        }
         await page.mouse.up();
-        await settle(page, 160);
-      } else {
+        await settle(page, 120);
+      }
+      if (!guideDone) {
         warn("no draggable node found in Screens");
         manifest.stills.screensGuide = manifest.stills.screensPage;
       }

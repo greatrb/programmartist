@@ -186,6 +186,10 @@ async function renderFormat(layout, width, height, fileName) {
     path.join(frameDir, "%05d.jpg"),
     "-i",
     path.join(audioDir, "mix.wav"),
+    "-vf",
+    "scale=in_range=full:out_range=tv,format=yuv420p",
+    "-color_range",
+    "tv",
     "-c:v",
     "libx264",
     "-preset",
@@ -214,7 +218,8 @@ async function renderFormat(layout, width, height, fileName) {
 
   // Poster frame: the Mist Mountains scene, legible at feed size.
   const posterFrame = Math.round(5.75 * FPS);
-  await copyFile(path.join(frameDir, `${String(posterFrame).padStart(5, "0")}.jpg`), path.join(outDir, `poster-${layout}.jpg`));
+  const posterName = layout === "landscape" ? "poster-16x9.jpg" : "poster-9x16.jpg";
+  await copyFile(path.join(frameDir, `${String(posterFrame).padStart(5, "0")}.jpg`), path.join(outDir, posterName));
 
   // Sample frames for review and the report (committed to docs/promo/frames).
   const sampleTimes = [0.7, 2.3, 4.4, 5.8, 8.4, 11.9, 13.1, 14.9, 17.4, 19.4, 21.6, 24.2, 26.0, 28.4];
@@ -328,7 +333,8 @@ async function publish(files) {
   await mkdir(docsDir, { recursive: true });
   for (const { file, fileName, layout } of files) {
     await copyFile(file, path.join(docsDir, fileName));
-    await copyFile(path.join(outDir, `poster-${layout}.jpg`), path.join(docsDir, `poster-${layout}.jpg`));
+    const posterName = layout === "landscape" ? "poster-16x9.jpg" : "poster-9x16.jpg";
+    await copyFile(path.join(outDir, posterName), path.join(docsDir, posterName));
     const sampleDir = path.join(outDir, `frames-${layout}`);
     const targetDir = path.join(docsDir, `frames-${layout}`);
     await rm(targetDir, { recursive: true, force: true });
@@ -338,6 +344,10 @@ async function publish(files) {
     }
   }
   await copyFile(path.join(outDir, "programmartist-promo.srt"), path.join(docsDir, "programmartist-promo.srt"));
+  // Remove the old poster names from earlier renders, if they are still there.
+  for (const stale of ["poster-landscape.jpg", "poster-vertical.jpg"]) {
+    await rm(path.join(docsDir, stale), { force: true });
+  }
 
   let captureManifest = {};
   try {

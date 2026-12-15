@@ -282,6 +282,17 @@ body {
   position: absolute;
   inset: 0;
 }
+/* The paint and agent shots zoom in on the sheet so the drawing fills the card. */
+#paint-view,
+#agent-view {
+  transform: scale(1.3);
+  transform-origin: 50% 44%;
+}
+/* The Screens builder keeps its small phone screen at the left; lean in on it. */
+#screens-view {
+  transform: scale(1.24);
+  transform-origin: 24% 42%;
+}
 .viewlayer img,
 .viewlayer canvas {
   position: absolute;
