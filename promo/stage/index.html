@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ProgrammArtist promo stage</title>
+    <link rel="stylesheet" href="stage.css" />
+  </head>
+  <body>
+    <div id="stage" class="layout-landscape">
+      <div class="grain" aria-hidden="true"></div>
+      <div class="vignette" aria-hidden="true"></div>
+
+      <div id="lockup" class="lockup">
+        <span class="seal lockup-seal">P</span>
+        <span class="wordmark">ProgrammArtist</span>
+      </div>
+
+      <section id="scene-hook" class="scene" data-scene="hook">
+        <div class="hook-inner">
+          <div id="hook-seal" class="seal hook-seal">P</div>
+          <div id="hook-code" class="hook-code mono">You write code.</div>
+          <div id="hook-draw" class="hook-draw serif">
+            You draw.
+            <svg id="hook-underline" viewBox="0 0 640 40" preserveAspectRatio="none" aria-hidden="true">
+              <path pathLength="1" d="M10 26 C 150 6, 340 36, 630 12" />
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section id="scene-paint" class="scene" data-scene="paint">
+        <div class="col">
+          <div class="kicker accent-seal"><span class="k-dot"></span>Paint</div>
+          <h2 class="headline serif">A drawing is not pixels.</h2>
+        </div>
+        <ul class="notes" id="paint-notes"></ul>
+        <div class="card">
+          <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url mono">paint-17lh.freemilk.app</span></div>
+          <div class="viewport"><div class="viewlayer" id="paint-view"></div></div>
+        </div>
+      </section>
+
+      <section id="scene-agent" class="scene" data-scene="agent">
+        <div class="col">
+          <div class="kicker accent-prussian"><span class="k-dot"></span>Agent</div>
+          <h2 class="headline serif">One paper, two painters.</h2>
+        </div>
+        <ul class="notes" id="agent-notes"></ul>
+        <div class="card">
+          <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url mono">paint-17lh.freemilk.app</span></div>
+          <div class="viewport">
+            <div class="viewlayer" id="agent-view"></div>
+            <div id="ai-chip" class="layer-chip">AI layer</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="scene-screens" class="scene" data-scene="screens">
+        <div class="col">
+          <div class="kicker accent-paper"><span class="k-dot"></span>Screens</div>
+          <h2 class="headline serif">Then the screen around it.</h2>
+        </div>
+        <ul class="notes" id="screens-notes"></ul>
+        <div class="card">
+          <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url mono">paint-17lh.freemilk.app</span></div>
+          <div class="viewport">
+            <div class="viewlayer" id="screens-view"></div>
+            <img id="layers-inset" class="inset" alt="" />
+          </div>
+        </div>
+      </section>
+
+      <section id="scene-handoff" class="scene" data-scene="handoff">
+        <div class="col">
+          <div class="kicker accent-seal"><span class="k-dot"></span>Handoff</div>
+          <h2 class="headline serif">Every stroke stays a stroke.</h2>
+        </div>
+        <div class="badges" id="badges"></div>
+        <div class="card">
+          <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url mono">paint-17lh.freemilk.app</span></div>
+          <div class="viewport"><div class="viewlayer" id="handoff-view"></div></div>
+        </div>
+      </section>
+
+      <section id="scene-end" class="scene" data-scene="end">
+        <div class="end-inner">
+          <div id="end-seal" class="seal end-seal">P</div>
+          <div id="end-wordmark" class="wordmark end-wordmark">ProgrammArtist</div>
+          <div id="end-tagline" class="end-tagline serif">One paper for two painters.</div>
+          <div id="end-note" class="end-note">Open-source demo</div>
+          <div id="end-repo" class="end-repo mono">github.com/greatrb/programmartist</div>
+          <div id="end-live" class="end-live">live demo · paint-17lh.freemilk.app</div>
+        </div>
+      </section>
+
+      <div id="caption" class="caption" data-accent="paper"><span id="caption-text"></span></div>
+    </div>
+    <script type="module" src="timeline.js"></script>
+  </body>
+</html>

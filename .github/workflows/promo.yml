@@ -1,0 +1,85 @@
+name: promo
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "promo/**"
+      - ".github/workflows/promo.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: promo-render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install Node dependencies
+        run: npm install
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Piper TTS
+        run: pip install piper-tts
+
+      - name: Check the promo scripts parse
+        run: |
+          for f in promo/*.mjs promo/capture/*.mjs promo/audio/*.mjs; do
+            node --check "$f"
+          done
+          python3 -m py_compile promo/audio/tts.py
+          node -e "JSON.parse(require('fs').readFileSync('promo/script.json','utf8'))"
+
+      - name: Render the 30-second promo
+        run: node promo/render.mjs
+
+      - name: Upload the promo files
+        uses: actions/upload-artifact@v4
+        with:
+          name: promo-video
+          overwrite: true
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            promo/build/out/programmartist-promo-30s-16x9.mp4
+            promo/build/out/programmartist-promo-30s-9x16.mp4
+            promo/build/out/poster-16x9.jpg
+            promo/build/out/poster-9x16.jpg
+            promo/build/out/programmartist-promo.srt
+            docs/promo/report.txt
+
+      - name: Commit the rendered promo to docs/promo
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/promo
+          if git diff --cached --quiet; then
+            echo "docs/promo is unchanged"
+          else
+            git commit -m "Add rendered 30-second promo video"
+            git pull --rebase origin main
+            git push
+          fi

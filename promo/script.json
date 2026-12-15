@@ -1,0 +1,134 @@
+{
+  "title": "ProgrammArtist — one paper for two painters",
+  "duration": 30,
+  "fps": 30,
+  "tagline": "One paper for two painters.",
+  "endNote": "Open-source demo",
+  "repo": "github.com/greatrb/programmartist",
+  "live": "paint-17lh.freemilk.app",
+  "music": {
+    "bpm": 100,
+    "key": "F major",
+    "halfTimeAt": 14.4,
+    "liftAt": 24.0,
+    "resolveAt": 26.4
+  },
+  "scenes": [
+    {
+      "id": "hook",
+      "start": 0.0,
+      "end": 3.5,
+      "vo": { "start": 0.55, "text": "You write code. You draw. Two crafts, two tools." },
+      "captions": []
+    },
+    {
+      "id": "paint",
+      "start": 3.5,
+      "end": 9.5,
+      "kicker": "Paint",
+      "headline": "A drawing is not pixels.",
+      "vo": { "start": 4.0, "text": "ProgrammArtist puts both on one sheet. Every mark stays editable, a stroke on a layer." },
+      "notes": [
+        { "at": 4.3, "text": "Mist Mountains, drawn by script" },
+        { "at": 7.05, "text": "Watercolour with pressure" },
+        { "at": 8.3, "text": "PNG · JPEG · Print · SVG · PDF" }
+      ],
+      "captions": [
+        { "start": 3.8, "end": 6.75, "text": "Every mark is a stroke.", "accent": "seal" },
+        { "start": 6.95, "end": 9.4, "text": "Watercolour, with pressure.", "accent": "seal" }
+      ]
+    },
+    {
+      "id": "agent",
+      "start": 9.5,
+      "end": 14.5,
+      "kicker": "Agent",
+      "headline": "One paper, two painters.",
+      "vo": { "start": 9.95, "text": "Your hand paints. An agent paints too. Same commands, one undo stack." },
+      "notes": [
+        { "at": 10.1, "text": "Your hand paints" },
+        { "at": 11.55, "text": "paintAgent.stroke() draws on an AI layer", "mono": true },
+        { "at": 13.35, "text": "One Undo takes it back" }
+      ],
+      "captions": [
+        { "start": 9.8, "end": 12.0, "text": "Your hand paints.", "accent": "seal" },
+        { "start": 12.2, "end": 14.4, "text": "An agent paints too — one undo stack.", "accent": "prussian" }
+      ]
+    },
+    {
+      "id": "screens",
+      "start": 14.5,
+      "end": 20.5,
+      "kicker": "Screens",
+      "headline": "Then the screen around it.",
+      "vo": { "start": 15.0, "text": "Switch to Screens, and the same drawing sits beneath the interface you build." },
+      "notes": [
+        { "at": 14.7, "text": "The painting stays underneath" },
+        { "at": 16.85, "text": "Smart guides snap nodes" },
+        { "at": 18.8, "text": "Tokens, components, layers" }
+      ],
+      "captions": [
+        { "start": 14.8, "end": 17.7, "text": "Screens over the same painting.", "accent": "paper" },
+        { "start": 17.9, "end": 20.4, "text": "Smart guides, tokens, components.", "accent": "paper" }
+      ]
+    },
+    {
+      "id": "handoff",
+      "start": 20.5,
+      "end": 25.0,
+      "kicker": "Handoff",
+      "headline": "Every stroke stays a stroke.",
+      "vo": { "start": 21.0, "text": "Export HTML, SwiftUI, SVG or PDF, then present it full screen." },
+      "notes": [
+        { "at": 20.65, "text": "Hand it off as code or vectors" },
+        { "at": 23.25, "text": "Present it full screen" }
+      ],
+      "badges": [
+        { "at": 20.7, "label": "SVG" },
+        { "at": 21.1, "label": "PDF" },
+        { "at": 21.5, "label": "HTML / CSS" },
+        { "at": 21.9, "label": "SwiftUI" },
+        { "at": 22.3, "label": "Page bundle" },
+        { "at": 22.7, "label": ".paint" }
+      ],
+      "captions": [
+        { "start": 20.8, "end": 23.0, "text": "Every stroke stays a stroke.", "accent": "seal" },
+        { "start": 23.2, "end": 24.85, "text": "Present it full screen.", "accent": "paper" }
+      ]
+    },
+    {
+      "id": "end",
+      "start": 25.0,
+      "end": 30.0,
+      "vo": { "start": 25.55, "text": "One paper, two painters. An open-source demo on GitHub." },
+      "captions": []
+    }
+  ],
+  "sfx": [
+    { "type": "seal", "at": 0.22, "gain": 0.9 },
+    { "type": "whoosh", "at": 3.25, "gain": 0.55 },
+    { "type": "scratch", "from": 4.05, "to": 6.55, "gain": 0.5 },
+    { "type": "tick", "at": 6.95, "gain": 0.5 },
+    { "type": "scratch", "from": 7.1, "to": 8.75, "gain": 0.42 },
+    { "type": "whoosh", "at": 9.25, "gain": 0.55 },
+    { "type": "tick", "at": 9.95, "gain": 0.45 },
+    { "type": "tick", "at": 11.5, "gain": 0.4 },
+    { "type": "tick", "at": 12.05, "gain": 0.4 },
+    { "type": "undo", "at": 13.35, "gain": 0.65 },
+    { "type": "whoosh", "at": 14.25, "gain": 0.55 },
+    { "type": "tick", "at": 14.6, "gain": 0.45 },
+    { "type": "tick", "at": 16.85, "gain": 0.5 },
+    { "type": "tick", "at": 17.35, "gain": 0.35 },
+    { "type": "tick", "at": 18.85, "gain": 0.45 },
+    { "type": "whoosh", "at": 20.25, "gain": 0.55 },
+    { "type": "tick", "at": 20.7, "gain": 0.5 },
+    { "type": "tick", "at": 21.1, "gain": 0.5 },
+    { "type": "tick", "at": 21.5, "gain": 0.5 },
+    { "type": "tick", "at": 21.9, "gain": 0.5 },
+    { "type": "tick", "at": 22.3, "gain": 0.5 },
+    { "type": "tick", "at": 22.7, "gain": 0.5 },
+    { "type": "whoosh", "at": 23.15, "gain": 0.6 },
+    { "type": "whoosh", "at": 24.78, "gain": 0.5 },
+    { "type": "seal", "at": 25.18, "gain": 0.85 }
+  ]
+}

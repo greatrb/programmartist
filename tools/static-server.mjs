@@ -20,6 +20,8 @@ const MIME = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".pdf": "application/pdf",
+  ".ttf": "font/ttf",
+  ".woff2": "font/woff2",
 };
 
 /**
