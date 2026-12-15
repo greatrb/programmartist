@@ -1,0 +1,31 @@
+1
+00:00:03,800 --> 00:00:06,750
+Every mark is a stroke.
+
+2
+00:00:06,950 --> 00:00:09,400
+Watercolour, with pressure.
+
+3
+00:00:09,800 --> 00:00:12,000
+Your hand paints.
+
+4
+00:00:12,200 --> 00:00:14,400
+An agent paints too — one undo stack.
+
+5
+00:00:14,800 --> 00:00:17,700
+Screens over the same painting.
+
+6
+00:00:17,900 --> 00:00:20,400
+Smart guides, tokens, components.
+
+7
+00:00:20,800 --> 00:00:23,000
+Every stroke stays a stroke.
+
+8
+00:00:23,200 --> 00:00:24,850
+Present it full screen.
