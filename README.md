@@ -9,8 +9,8 @@ a picture of them. Switch to **Screens** in the top bar to build interfaces from
 frames, stacks, text, buttons, images and tokens, with reusable components and
 variants, exported as HTML/CSS, SwiftUI, Screens PDF or a page bundle.
 
-**Repo:** [greatrb/paint](https://github.com/greatrb/paint) ·
-**Live:** [paint-17lh.freemilk.app](https://paint-17lh.freemilk.app/)
+**Repo:** [ProgrammArtist on GitHub](https://github.com/greatrb/paint) ·
+**Live:** [ProgrammArtist](https://paint-17lh.freemilk.app/)
 
 ## What it is
 
