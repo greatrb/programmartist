@@ -508,6 +508,18 @@ try {
     const pdf = await exportUiDocument(doc, "pdf");
     const pdfText = new TextDecoder("latin1").decode(new Uint8Array(await pdf.blob.arrayBuffer()));
     const visible = doc.screens.filter((screen) => screen.visible !== false);
+    const pngs = await exportUiDocument(doc, "pngs");
+    const pngFiles = pngs.files || [];
+    const pngSizes = pngFiles.map((file) => {
+      const data = file.data;
+      const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      return {
+        name: file.name,
+        png: data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47,
+        width: view.getUint32(16),
+        height: view.getUint32(20),
+      };
+    });
     const bundle = await exportUiDocument(doc, "bundle", { screenId: window.paint.store.activeScreenId });
     const uiOnly = await exportUiDocument(doc, "bundle", {
       screenId: window.paint.store.activeScreenId,
@@ -528,6 +540,14 @@ try {
           `/MediaBox [0 0 ${Math.round(screen.width * 100) / 100} ${Math.round(screen.height * 100) / 100}]`,
         ),
       ),
+      pngsZip: pngs.extension === "zip" && pngs.blob.type === "application/zip",
+      pngSizes,
+      visiblePngs: visible.map((screen, index) => ({
+        expected: `${String(screen.name || screen.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "screen"}.png`,
+        width: Math.round(screen.width * 2),
+        height: Math.round(screen.height * 2),
+        index,
+      })),
       bundleZip: bundle.extension === "zip" && bundle.blob.type === "application/zip",
       bundleNames: bundle.files.map((file) => file.name),
       uiOnlyNames: uiOnly.files.map((file) => file.name),
@@ -545,6 +565,15 @@ try {
   check(
     "Screens PDF exports one page per visible screen at its size",
     exports.pdfOk && exports.pdfHeader && exports.pdfCount && exports.pdfSizes,
+  );
+  check(
+    "Screens PNGs export one 2× PNG per visible screen, named after the screen and in board order",
+    exports.pngsZip &&
+      exports.pngSizes.length === exports.visiblePngs.length &&
+      exports.visiblePngs.every((expected, index) => {
+        const file = exports.pngSizes[index];
+        return file && file.png && file.name === expected.expected && file.width === expected.width && file.height === expected.height;
+      }),
   );
   check(
     "Page bundle is a zip with the HTML, CSS, painted PNG, SwiftUI, .ui and README, and UI only leaves the PNG out",
@@ -565,8 +594,9 @@ try {
     scopes: [...document.querySelectorAll("#ui-export-scope [data-scope]")].map((el) => el.textContent.trim()),
   }));
   check(
-    "the Screens Export sheet offers Screens PDF, Page bundle and the whole-page / UI-only toggle",
-    exportSheet.rows.includes("Screens PDF") &&
+    "the Screens Export sheet offers Screens PNGs, Screens PDF, Page bundle and the whole-page / UI-only toggle",
+    exportSheet.rows.includes("Screens PNGs") &&
+      exportSheet.rows.includes("Screens PDF") &&
       exportSheet.rows.includes("Page bundle") &&
       exportSheet.scopes.join(",") === "Whole page,UI only",
   );
@@ -706,6 +736,226 @@ try {
     return { tag: el.tagName, painted: painted > 0 };
   });
   check("the image node renders the clipped layer painted in Paint", imageFill.tag === "CANVAS" && imageFill.painted === true);
+
+  /* -------------------------------------------------- detach an instance */
+
+  await page.evaluate(() => {
+    window.uiAgent.insert({
+      componentId: "cmp-button",
+      variantId: "primary",
+      screenId: window.paint.store.activeScreenId,
+      id: "detach-target",
+      name: "Detach me",
+      rect: { x: 30, y: 560, w: 170, h: 48 },
+      props: { label: "Detach label" },
+    });
+  });
+  await page.waitForSelector('#builder-board [data-node-id="detach-target"]', { timeout: 5000 });
+  await page.click('#builder-board [data-node-id="detach-target"]');
+  await page.click("#ui-sel-edit");
+  await page.waitForSelector("#sheet-ui-inspector.open #ui-inspector-detach", { timeout: 5000 });
+  const detachReady = await page.evaluate(() => ({
+    instance: Boolean(window.uiAgent.document().screens.flatMap((screen) => screen.nodes).find((node) => node.id === "detach-target" && node.type === "instance")),
+    button: document.getElementById("ui-inspector-detach")?.textContent.trim(),
+    selection: document.getElementById("ui-sel-name")?.textContent || "",
+  }));
+  check(
+    "the inspector offers Detach for a selected component instance",
+    detachReady.instance && detachReady.button === "Detach" && detachReady.selection.includes("Instance"),
+  );
+  await page.click("#ui-inspector-detach");
+  await page.waitForFunction(
+    () => window.uiAgent.document().screens.flatMap((screen) => screen.nodes).find((node) => node.id === "detach-target")?.type === "frame",
+    null,
+    { timeout: 5000 },
+  );
+  const detached = await page.evaluate(() => {
+    const store = window.screens.store;
+    const screen = store.doc.screens.find((item) => item.id === store.activeScreenId);
+    const frame = screen.nodes.find((node) => node.id === "detach-target");
+    const child = frame && frame.children && frame.children[0];
+    const board = document.querySelector('#builder-board [data-node-id="detach-target"]');
+    return {
+      type: frame?.type,
+      rect: frame?.rect,
+      children: frame?.children?.length || 0,
+      text: child?.text || board?.textContent || "",
+      undo: store.canUndo,
+      rendered: Boolean(board),
+      selection: document.getElementById("ui-sel-name")?.textContent || "",
+      componentUntouched: store.doc.components.some((component) => component.id === "cmp-button"),
+    };
+  });
+  check(
+    "Detach replaces the instance with an editable frame, bakes props in and keeps it selected",
+    detached.type === "frame" &&
+      detached.rect.x === 30 &&
+      detached.rect.y === 560 &&
+      detached.rect.w === 170 &&
+      detached.rect.h === 48 &&
+      detached.children >= 1 &&
+      detached.rendered &&
+      detached.text.includes("Detach label") &&
+      detached.undo &&
+      detached.componentUntouched &&
+      detached.selection.startsWith("Detach me"),
+  );
+  const detachToolbar = await page.evaluate(() => ({
+    selected: document.getElementById("ui-sel-name")?.textContent || "",
+    detachButton: document.getElementById("ui-inspector-detach")?.getBoundingClientRect().width > 0,
+  }));
+  check(
+    "the Detach control sits in the inspector and the frame stays selected",
+    detachToolbar.selected.startsWith("Detach me") && detachToolbar.detachButton,
+  );
+  const detachUndo = await page.evaluate(() => {
+    const store = window.screens.store;
+    const undone = window.uiAgent.undo();
+    const frame = store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "detach-target");
+    const redone = window.uiAgent.redo();
+    const after = store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "detach-target");
+    return { undone, afterUndo: frame?.type || null, redone, afterRedo: after?.type || null };
+  });
+  check(
+    "detaching is one undo step that puts the instance back",
+    detachUndo.undone && detachUndo.afterUndo === "instance" && detachUndo.redone && detachUndo.afterRedo === "frame",
+  );
+  const detachLocked = await page.evaluate(async () => {
+    const store = window.screens.store;
+    const seed = window.uiAgent.insert({
+      componentId: "cmp-button",
+      variantId: "primary",
+      screenId: store.activeScreenId,
+      id: "detach-locked",
+      name: "Locked instance",
+      rect: { x: 30, y: 620, w: 170, h: 48 },
+      props: { label: "Locked label" },
+    });
+    window.uiAgent.update({ id: seed.id, locked: true });
+    const refused = (() => {
+      try {
+        window.uiAgent.detach("detach-locked");
+        return false;
+      } catch (error) {
+        return true;
+      }
+    })();
+    const node = store.doc.screens.flatMap((screen) => screen.nodes).find((item) => item.id === "detach-locked");
+    window.uiAgent.remove("detach-locked");
+    return { refused, type: node?.type };
+  });
+  check("a locked instance refuses to detach", detachLocked.refused && detachLocked.type === "instance");
+  await page.click("#sheet-ui-inspector [data-close]");
+  await page.waitForFunction(() => document.getElementById("ui-scrim").hidden === true, null, { timeout: 3000 });
+
+  /* ------------------------------------------------------ contrast readout */
+
+  const contrastSetup = await page.evaluate(() => {
+    const store = window.paint.store;
+    const screenId = store.activeScreenId;
+    const frame = window.uiAgent.add({
+      type: "frame",
+      screenId,
+      id: "contrast-frame",
+      name: "Contrast frame",
+      rect: { x: 210, y: 700, w: 160, h: 60 },
+      style: { fill: "#000000" },
+    });
+    window.uiAgent.add({
+      type: "text",
+      parentId: frame.id,
+      id: "contrast-text",
+      name: "Contrast text",
+      text: "Readable",
+      rect: { x: 8, y: 8, w: 140, h: 24 },
+      style: { color: "#ffffff" },
+    });
+    window.uiAgent.add({
+      type: "button",
+      screenId,
+      id: "contrast-button",
+      name: "Contrast button",
+      text: "Go",
+      rect: { x: 210, y: 770, w: 160, h: 44 },
+      style: { fill: "#ffffff", color: "#000000" },
+    });
+    return { undoBefore: store.undoStack.length };
+  });
+  await page.click('#builder-board [data-node-id="contrast-text"]');
+  await page.click("#ui-sel-edit");
+  await page.waitForSelector("#sheet-ui-inspector.open #ui-contrast", { timeout: 5000 });
+  const contrastReadout = await page.evaluate((setup) => {
+    const store = window.screens.store;
+    const box = document.getElementById("ui-contrast");
+    const chips = [...box.querySelectorAll(".contrast-check")].map((chip) => ({
+      level: chip.dataset.level,
+      size: chip.dataset.size,
+      pass: chip.dataset.pass,
+      text: chip.textContent,
+    }));
+    return {
+      ratio: box.querySelector(".contrast-ratio")?.textContent || "",
+      chips,
+      foreground: box.dataset.foreground,
+      background: box.dataset.background,
+      unchanged: store.undoStack.length === setup.undoBefore,
+    };
+  }, contrastSetup);
+  check(
+    "the inspector shows a contrast readout for a selected text node with AA/AAA labels for normal and large text",
+    contrastReadout.ratio === "21.00:1" &&
+      contrastReadout.foreground === "#ffffff" &&
+      contrastReadout.background === "#000000" &&
+      contrastReadout.chips.length === 4 &&
+      contrastReadout.chips.every(
+        (chip) =>
+          chip.pass === "true" &&
+          chip.text.includes("Pass") &&
+          ["aa", "aaa"].includes(chip.level) &&
+          ["normal", "large"].includes(chip.size),
+      ) &&
+      contrastReadout.unchanged,
+  );
+  const contrastStyleLive = await page.evaluate(async () => {
+    window.uiAgent.update({ id: "contrast-text", style: { color: "#000000" } });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const box = document.getElementById("ui-contrast");
+    const chip = box.querySelector('.contrast-check[data-level="aa"][data-size="normal"]');
+    return {
+      ratio: box.querySelector(".contrast-ratio")?.textContent || "",
+      pass: chip?.dataset.pass,
+      text: chip?.textContent || "",
+    };
+  });
+  check(
+    "the contrast readout updates live when a style changes, without editing the document",
+    contrastStyleLive.ratio === "1.00:1" &&
+      contrastStyleLive.pass === "false" &&
+      /Fail/.test(contrastStyleLive.text),
+  );
+  const contrastTokenLive = await page.evaluate(async () => {
+    window.uiAgent.update({ id: "contrast-frame", style: { fill: "$color.paper" } });
+    window.uiAgent.update({ id: "contrast-text", style: { color: "$color.ink" } });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const box = document.getElementById("ui-contrast");
+    const before = box.querySelector(".contrast-ratio")?.textContent || "";
+    window.uiAgent.token({ group: "color", name: "paper", value: "#000000" });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const after = box.querySelector(".contrast-ratio")?.textContent || "";
+    window.uiAgent.token({ group: "color", name: "paper", value: "#ffffff" });
+    return { before, after };
+  });
+  check(
+    "the contrast readout updates live when a colour token changes",
+    contrastTokenLive.before !== contrastTokenLive.after && parseFloat(contrastTokenLive.after) < 2,
+  );
+  await page.click("#sheet-ui-inspector [data-close]");
+  await page.waitForFunction(() => document.getElementById("ui-scrim").hidden === true, null, { timeout: 3000 });
+  await page.evaluate(() => {
+    window.uiAgent.remove("contrast-text");
+    window.uiAgent.remove("contrast-button");
+    window.uiAgent.remove("contrast-frame");
+  });
 
   /* --------------------------------------------------- unified layers */
 
@@ -3432,6 +3682,237 @@ try {
   );
   await page.click("#sheet-ui-menu [data-close]");
   await page.waitForFunction(() => document.getElementById("ui-scrim").hidden === true, null, { timeout: 4000 });
+
+  /* ---------------------------------------------------------- screen links */
+
+  const linkSetup = await page.evaluate(() => {
+    const store = window.screens.store;
+    const width = store.doc.canvas.width;
+    const height = store.doc.canvas.height;
+    store.change((draft) => {
+      draft.screens.push(
+        { id: "link-target-screen", name: "Link Target", width, height, background: "$color.canvas", nodes: [] },
+        { id: "link-hidden-screen", name: "Link Hidden", width, height, background: "#000000", visible: false, nodes: [] },
+        { id: "link-source-screen", name: "Link Source", width, height, background: "#ffffff", nodes: [] },
+      );
+    }, { screen: true });
+    store.setActiveScreen("link-source-screen");
+    const screenId = "link-source-screen";
+    window.uiAgent.add({
+      type: "frame",
+      screenId,
+      id: "link-frame",
+      name: "Link frame",
+      rect: { x: 20, y: 20, w: 140, h: 60 },
+      style: { fill: "#ffffff" },
+    });
+    window.uiAgent.add({
+      type: "button",
+      screenId,
+      id: "link-button",
+      name: "Link button",
+      text: "Go",
+      rect: { x: 20, y: 100, w: 140, h: 44 },
+      style: { fill: "#ffffff", color: "#000000" },
+    });
+    window.uiAgent.add({
+      type: "button",
+      screenId,
+      id: "link-hidden-button",
+      name: "Hidden link",
+      text: "Hidden",
+      rect: { x: 20, y: 160, w: 140, h: 44 },
+      style: { fill: "#ffffff", color: "#000000" },
+    });
+    window.uiAgent.add({
+      type: "button",
+      screenId,
+      id: "link-missing-button",
+      name: "Missing link",
+      text: "Missing",
+      rect: { x: 180, y: 160, w: 100, h: 44 },
+      style: { fill: "#ffffff", color: "#000000" },
+    });
+    store.change((draft) => {
+      const screen = draft.screens.find((item) => item.id === screenId);
+      screen.nodes.find((node) => node.id === "link-hidden-button").linkScreenId = "link-hidden-screen";
+      screen.nodes.find((node) => node.id === "link-missing-button").linkScreenId = "no-such-screen";
+    }, { link: true });
+    return { screenId, width, height };
+  });
+  await page.waitForSelector('#builder-board [data-node-id="link-frame"]', { timeout: 5000 });
+  await page.click('#builder-board [data-node-id="link-frame"]');
+  await page.click("#ui-sel-edit");
+  await page.waitForSelector("#sheet-ui-inspector.open #ui-link-select", { timeout: 5000 });
+  const linkControl = await page.evaluate(() => {
+    const select = document.getElementById("ui-link-select");
+    const options = [...select.options].map((option) => ({ value: option.value, label: option.textContent }));
+    return { value: select.value, options };
+  });
+  check(
+    "a selected frame has a Link control listing other screens, with hidden targets marked",
+    linkControl.value === "" &&
+      linkControl.options.some((option) => option.value === "" && option.label === "No link") &&
+      linkControl.options.some((option) => option.value === "link-target-screen") &&
+      linkControl.options.some((option) => option.value === "link-hidden-screen" && /hidden/i.test(option.label)),
+  );
+  const linkSet = await page.evaluate(() => {
+    const store = window.screens.store;
+    const select = document.getElementById("ui-link-select");
+    const before = store.undoStack.length;
+    select.value = "link-target-screen";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const node = store.doc.screens
+      .find((screen) => screen.id === "link-source-screen")
+      .nodes.find((item) => item.id === "link-frame");
+    const badge = document.querySelector('#builder-board [data-node-id="link-frame"] .ui-link-badge');
+    return {
+      linkScreenId: node?.linkScreenId || "",
+      undoDelta: store.undoStack.length - before,
+      badge: badge?.dataset.linkScreenId || "",
+      rendered: Boolean(badge),
+    };
+  });
+  check(
+    "setting a link is one undo step and shows a badge on the board",
+    linkSet.linkScreenId === "link-target-screen" &&
+      linkSet.undoDelta === 1 &&
+      linkSet.rendered &&
+      linkSet.badge === "link-target-screen",
+  );
+  const linkClear = await page.evaluate(() => {
+    const store = window.screens.store;
+    const select = document.getElementById("ui-link-select");
+    const before = store.undoStack.length;
+    select.value = "";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const node = store.doc.screens
+      .find((screen) => screen.id === "link-source-screen")
+      .nodes.find((item) => item.id === "link-frame");
+    const badge = document.querySelector('#builder-board [data-node-id="link-frame"] .ui-link-badge');
+    return {
+      hasField: node ? "linkScreenId" in node : true,
+      undoDelta: store.undoStack.length - before,
+      badgeGone: !badge,
+    };
+  });
+  check(
+    "clearing a link removes it in one undo step and hides the badge",
+    !linkClear.hasField && linkClear.undoDelta === 1 && linkClear.badgeGone,
+  );
+  await page.evaluate(() => {
+    const select = document.getElementById("ui-link-select");
+    select.value = "link-target-screen";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.click("#sheet-ui-inspector [data-close]");
+  await page.waitForFunction(() => document.getElementById("ui-scrim").hidden === true, null, { timeout: 3000 });
+
+  await page.click('#builder-board [data-node-id="link-button"]');
+  await page.click("#ui-sel-edit");
+  await page.waitForSelector("#sheet-ui-inspector.open #ui-link-select", { timeout: 5000 });
+  const buttonLink = await page.evaluate(() => {
+    const store = window.screens.store;
+    const select = document.getElementById("ui-link-select");
+    const before = store.undoStack.length;
+    select.value = "link-target-screen";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const node = store.doc.screens
+      .find((screen) => screen.id === "link-source-screen")
+      .nodes.find((item) => item.id === "link-button");
+    const badge = document.querySelector('#builder-board [data-node-id="link-button"] .ui-link-badge');
+    return {
+      linkScreenId: node?.linkScreenId || "",
+      undoDelta: store.undoStack.length - before,
+      badge: badge?.dataset.linkScreenId || "",
+    };
+  });
+  check(
+    "a selected button can link to a screen as one undo step",
+    buttonLink.linkScreenId === "link-target-screen" &&
+      buttonLink.undoDelta === 1 &&
+      buttonLink.badge === "link-target-screen",
+  );
+  await page.click("#sheet-ui-inspector [data-close]");
+  await page.waitForFunction(() => document.getElementById("ui-scrim").hidden === true, null, { timeout: 3000 });
+
+  await page.evaluate(() => window.paint.presentation.open());
+  await page.waitForSelector("#presentation:not([hidden])", { timeout: 4000 });
+  const linkTap = await page.evaluate(() => {
+    const presentation = window.paint.presentation;
+    const store = window.screens.store;
+    const screen = store.doc.screens.find((item) => item.id === "link-source-screen");
+    const canvas = document.getElementById("presentation-canvas");
+    const rect = canvas.getBoundingClientRect();
+    const pointFor = (nodeId) => {
+      const node = screen.nodes.find((item) => item.id === nodeId);
+      return {
+        x: rect.left + ((node.rect.x + node.rect.w / 2) / screen.width) * rect.width,
+        y: rect.top + ((node.rect.y + node.rect.h / 2) / screen.height) * rect.height,
+      };
+    };
+    const tap = (point) => {
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 41,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: point.x,
+        clientY: point.y,
+      };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", init));
+      canvas.dispatchEvent(new PointerEvent("pointerup", init));
+    };
+    const startId = presentation.getScreenId();
+    const undoBefore = store.undoStack.length;
+    const activeBefore = store.activeScreenId;
+    tap(pointFor("link-frame"));
+    const afterFrame = presentation.getScreenId();
+    presentation.close();
+    presentation.open();
+    const afterReopenFrame = presentation.getScreenId();
+    tap(pointFor("link-button"));
+    const afterButton = presentation.getScreenId();
+    presentation.close();
+    presentation.open();
+    const afterReopenButton = presentation.getScreenId();
+    tap(pointFor("link-hidden-button"));
+    const afterHidden = presentation.getScreenId();
+    tap(pointFor("link-missing-button"));
+    const afterMissing = presentation.getScreenId();
+    const undoAfter = store.undoStack.length;
+    const activeAfter = store.activeScreenId;
+    presentation.close();
+    return {
+      startId,
+      afterFrame,
+      afterReopenFrame,
+      afterButton,
+      afterReopenButton,
+      afterHidden,
+      afterMissing,
+      undoBefore,
+      undoAfter,
+      activeBefore,
+      activeAfter,
+    };
+  });
+  check(
+    "tapping a linked frame or button in Presentation jumps to its visible target screen without touching the document",
+    linkTap.startId === "link-source-screen" &&
+      linkTap.afterFrame === "link-target-screen" &&
+      linkTap.afterReopenFrame === "link-source-screen" &&
+      linkTap.afterButton === "link-target-screen" &&
+      linkTap.afterReopenButton === "link-source-screen" &&
+      linkTap.undoBefore === linkTap.undoAfter &&
+      linkTap.activeBefore === "link-source-screen" &&
+      linkTap.activeAfter === "link-source-screen",
+  );
+  check(
+    "links to hidden or missing screens are ignored in Presentation",
+    linkTap.afterHidden === "link-source-screen" && linkTap.afterMissing === "link-source-screen",
+  );
 } catch (error) {
   failed += 1;
   console.log(`FAIL  the run stopped: ${error.message}`);

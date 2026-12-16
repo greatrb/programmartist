@@ -60,13 +60,37 @@ export async function loadUiDocument() {
   return loadAt("ui", "paint.ui");
 }
 
-/** The one page both modes edit. */
+/** The one page both modes edit.
+ *
+ * A page is stored in a small versioned record so two stores can be compared:
+ * { version: 2, savedAt, doc }. Older raw page documents are still accepted.
+ */
 export async function savePageDocument(doc) {
-  return saveAt("page", doc, "paint.page");
+  const record = { version: 2, savedAt: new Date().toISOString(), doc };
+  return saveAt("page", record, "paint.page");
+}
+
+function pageCandidate(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const doc = value.version === 2 ? value.doc : value;
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  if (doc.format !== "page" && doc.format !== "paint" && doc.format !== "ui") return null;
+  if (value.version === 2) {
+    const time = Date.parse(value.savedAt);
+    return { doc, time: Number.isFinite(time) ? time : 0 };
+  }
+  return { doc: value, time: 0 };
 }
 
 export async function loadPageDocument() {
-  return loadAt("page", "paint.page");
+  const [fromDb, fromFallback] = await Promise.all([
+    readAt("page").catch(() => null),
+    readFallback("paint.page").catch(() => null),
+  ]);
+  const candidates = [pageCandidate(fromDb), pageCandidate(fromFallback)].filter(Boolean);
+  if (!candidates.length) return null;
+  candidates.sort((left, right) => right.time - left.time);
+  return candidates[0].doc;
 }
 
 /** Named page snapshots kept beside the page on the device shelf. */
@@ -85,6 +109,18 @@ export async function saveRecentPages(list) {
 
 export async function loadRecentPages() {
   return loadAt("recent", "paint.recent");
+}
+
+async function readAt(key) {
+  const db = await openDatabase();
+  const value = await transaction(db, "readonly", (store) => store.get(key));
+  db.close();
+  return value || null;
+}
+
+async function readFallback(fallbackKey) {
+  const raw = localStorage.getItem(fallbackKey);
+  return raw ? JSON.parse(raw) : null;
 }
 
 async function saveAt(key, doc, fallbackKey) {

@@ -21,6 +21,7 @@ import {
 } from "./page.js";
 import { findNodePath } from "./ui-model.js";
 import { ScriptPlayer } from "./agent.js";
+import { closeSheetFocus, openSheetFocus, trapSheetTab } from "./ui-focus.js";
 import { PROVIDERS, generateImage, loadKey, providerById, saveKey } from "./ai.js";
 import { saveBlob, exportDocument, fileName } from "./export.js";
 import { DEMO_NAME, demoPaper, demoScript } from "./demo.js";
@@ -340,15 +341,16 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     if (id === "sheet-color") {
       syncPalette();
       renderRecentColors();
+      renderBrushPresets();
     }
     if (id === "sheet-guides") syncGuides();
     openSheetId = id;
     sheet.classList.add("open");
     sheet.setAttribute("aria-hidden", "false");
     scrim.hidden = false;
+    openSheetFocus(sheet, scrim);
     requestAnimationFrame(() => {
       scrim.classList.add("open");
-      if (sheet.classList.contains("open")) sheet.focus({ preventScroll: true });
     });
   }
 
@@ -365,6 +367,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     }
     openSheetId = null;
     scrim.classList.remove("open");
+    closeSheetFocus();
     const restore = lastSheetFocus;
     lastSheetFocus = null;
     if (restore && document.contains(restore) && typeof restore.focus === "function" && !restore.disabled) {
@@ -381,11 +384,19 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
   });
   window.addEventListener("keydown", (event) => {
     if (document.body.classList.contains("presentation-open")) return;
-    if (event.key !== "Escape") return;
     if (openSheetId) {
-      closeSheets();
-      return;
+      const sheet = $(openSheetId);
+      if (event.key === "Tab") {
+        trapSheetTab(event, sheet);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeSheets();
+        return;
+      }
     }
+    if (event.key !== "Escape") return;
     if (view.style.tool === CURVE_TOOL && typeof view.cancelCurve === "function" && view.cancelCurve()) {
       event.preventDefault();
     }
@@ -618,9 +629,174 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
   $("custom-color").addEventListener("change", onCustomColor);
   renderRecentColors();
 
+  /* ---------------------------------------------------------- brush presets */
+
+  const BRUSH_PRESET_TOOLS = ["pen", "marker", "pencil", "chalk", "watercolor", "airbrush"];
+  const BRUSH_PRESET_KEY = "paint.brushPresets";
+  const BRUSH_PRESET_LIMIT = 8;
+
+  function loadBrushPresets() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(BRUSH_PRESET_KEY) || "[]");
+      if (!Array.isArray(raw)) return [];
+      const out = [];
+      for (const item of raw) {
+        if (!item || typeof item !== "object") continue;
+        if (!BRUSH_PRESET_TOOLS.includes(item.tool)) continue;
+        const name = typeof item.name === "string" ? item.name.trim().slice(0, 32) : "";
+        const color = normalizeHex(item.color);
+        const size = Number(item.size);
+        const opacity = Number(item.opacity);
+        const pressure = Number(item.pressure);
+        if (!name || !color || !Number.isFinite(size) || !Number.isFinite(opacity) || !Number.isFinite(pressure)) continue;
+        out.push({
+          id: typeof item.id === "string" && item.id ? item.id : uid("preset"),
+          name,
+          tool: item.tool,
+          color,
+          size: Math.min(160, Math.max(1, size)),
+          opacity: Math.min(1, Math.max(0.05, opacity)),
+          pressure: Math.min(3, Math.max(0.4, pressure)),
+        });
+        if (out.length >= BRUSH_PRESET_LIMIT) break;
+      }
+      return out;
+    } catch (error) {
+      return [];
+    }
+  }
+
+  let brushPresets = loadBrushPresets();
+  const brushPresetsEl = $("brush-presets");
+  const brushPresetNote = $("brush-preset-note");
+  const brushPresetName = $("brush-preset-name");
+
+  function saveBrushPresets() {
+    try {
+      localStorage.setItem(BRUSH_PRESET_KEY, JSON.stringify(brushPresets));
+    } catch (error) {
+      // Private browsing can refuse; presets still last this visit.
+    }
+  }
+
+  function setPresetNote(text) {
+    if (brushPresetNote) brushPresetNote.textContent = text;
+  }
+
+  function applyBrushPreset(preset) {
+    const color = normalizeHex(preset.color);
+    if (!color || !BRUSH_PRESET_TOOLS.includes(preset.tool)) return;
+    brush.tool = preset.tool;
+    brush.color = color;
+    brush.sizes[preset.tool] = preset.size;
+    brush.opacities[preset.tool] = preset.opacity;
+    brush.pressures[preset.tool] = preset.pressure;
+    syncBrush(true);
+    syncPalette();
+    toast(`Applied ${preset.name} · ${TOOL_NAMES[preset.tool]}.`);
+  }
+
+  function renderBrushPresets() {
+    if (!brushPresetsEl) return;
+    brushPresetsEl.innerHTML = "";
+    if (!brushPresets.length) {
+      const empty = document.createElement("p");
+      empty.className = "hint tight brush-presets-empty";
+      empty.textContent = "No presets yet. Set a brush, then save it here.";
+      brushPresetsEl.append(empty);
+      return;
+    }
+    for (const preset of brushPresets) {
+      const row = document.createElement("div");
+      row.className = "brush-preset-row";
+      row.setAttribute("role", "listitem");
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "text-input brush-preset-name";
+      input.maxLength = 32;
+      input.value = preset.name;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.setAttribute("aria-label", `Rename preset ${preset.name}`);
+      input.addEventListener("change", () => {
+        const next = input.value.trim().slice(0, 32);
+        if (!next) {
+          input.value = preset.name;
+          setPresetNote("A preset needs a name. Delete it if you no longer want it.");
+          return;
+        }
+        preset.name = next;
+        saveBrushPresets();
+        setPresetNote(`Renamed to ${next}.`);
+      });
+      const apply = document.createElement("button");
+      apply.type = "button";
+      apply.className = "btn small";
+      apply.textContent = `Apply ${TOOL_NAMES[preset.tool]}`;
+      apply.setAttribute("aria-label", `Apply preset ${preset.name}`);
+      apply.addEventListener("click", () => applyBrushPreset(preset));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn small ghost danger";
+      del.textContent = "Delete";
+      del.setAttribute("aria-label", `Delete preset ${preset.name}`);
+      del.addEventListener("click", () => {
+        brushPresets = brushPresets.filter((item) => item.id !== preset.id);
+        saveBrushPresets();
+        renderBrushPresets();
+        setPresetNote(`Deleted ${preset.name}.`);
+      });
+      row.append(input, apply, del);
+      brushPresetsEl.append(row);
+    }
+  }
+
+  $("brush-preset-save")?.addEventListener("click", () => {
+    const name = (brushPresetName ? brushPresetName.value : "").trim().slice(0, 32);
+    if (!name) {
+      setPresetNote("Name this preset first.");
+      if (brushPresetName) brushPresetName.focus();
+      return;
+    }
+    if (!BRUSH_PRESET_TOOLS.includes(brush.tool)) {
+      setPresetNote("Presets hold one of the six painting brushes. Choose Pen, Marker, Pencil, Chalk, Watercolour or Airbrush first.");
+      return;
+    }
+    if (brushPresets.length >= BRUSH_PRESET_LIMIT) {
+      setPresetNote("Eight presets is the limit — delete one below before saving another.");
+      return;
+    }
+    const preset = {
+      id: uid("preset"),
+      name,
+      tool: brush.tool,
+      color: normalizeHex(brush.color) || "#1b1a18",
+      size: Math.min(160, Math.max(1, brush.sizes[brush.tool])),
+      opacity: Math.min(1, Math.max(0.05, brush.opacities[brush.tool])),
+      pressure: Math.min(3, Math.max(0.4, brush.pressures[brush.tool])),
+    };
+    brushPresets.push(preset);
+    saveBrushPresets();
+    if (brushPresetName) brushPresetName.value = "";
+    renderBrushPresets();
+    setPresetNote(`Saved ${preset.name}.`);
+  });
+  renderBrushPresets();
+
   /* ---------------------------------------------------------------- guides */
 
+  const PEN_ONLY_KEY = "paint.penOnly";
+  let penOnly = false;
+  try {
+    penOnly = localStorage.getItem(PEN_ONLY_KEY) === "1";
+  } catch (error) {
+    penOnly = false;
+  }
+  view.penOnly = penOnly;
+
   function syncGuides() {
+    const penOnlyToggle = $("guide-pen-only");
+    if (penOnlyToggle) penOnlyToggle.checked = penOnly;
     document.querySelectorAll("#guide-grid [data-grid]").forEach((button) => {
       button.classList.toggle("is-on", view.guides.grid === button.dataset.grid);
     });
@@ -664,6 +840,17 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     });
   });
 
+  $("guide-pen-only")?.addEventListener("change", (event) => {
+    penOnly = event.target.checked === true;
+    view.penOnly = penOnly;
+    try {
+      localStorage.setItem(PEN_ONLY_KEY, penOnly ? "1" : "0");
+    } catch (error) {
+      // Private browsing can refuse; the preference still holds this visit.
+    }
+    syncGuides();
+  });
+
   /* ------------------------------------------------------------ top bar */
 
   $("btn-menu").addEventListener("click", () => openSheet("sheet-menu"));
@@ -702,7 +889,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
       const [width, height] = button.dataset.paper.split("x").map(Number);
       const doc = createPageDocument({ width, height, starter: false });
       if (typeof onOpenDocument === "function") {
-        onOpenDocument(doc);
+        if (onOpenDocument(doc) === false) return;
       } else {
         store.setDocument(doc, { record: true });
         view.fit();
@@ -721,7 +908,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
       const text = await file.text();
       const doc = normalizePage(JSON.parse(text), { repair: false });
       if (typeof onOpenDocument === "function") {
-        onOpenDocument(doc);
+        if (onOpenDocument(doc) === false) return;
       } else {
         store.setDocument(doc, { record: true });
         view.fit();
@@ -972,7 +1159,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
       const label = page && page.id !== SHARED_PAINT_PAGE_ID ? page.name || "Paint page" : "Shared painting";
       noteEl.textContent = `${label} · Human and AI`;
     }
-    [...doc.layers].reverse().forEach((layer) => {
+    [...doc.layers].reverse().forEach((layer, displayIndex, displayLayers) => {
       const row = document.createElement("div");
       row.className = `layer-row${layer.id === store.activeLayerId ? " is-active" : ""}${layer.locked ? " is-locked" : ""}`;
       row.dataset.layerId = layer.id;
@@ -987,8 +1174,20 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
           <span class="layer-sub">${layer.type} · ${layer.blend}</span>
         </span>
         <span class="owner ${layer.owner}">${layer.owner === "ai" ? "AI" : "Human"}</span>
+        <span class="layer-moves">
+          <button class="layer-move" type="button" data-move="up" aria-label="Move ${escapeHtml(layer.name)} up" ${displayIndex === 0 || layer.locked ? "disabled" : ""}>↑</button>
+          <button class="layer-move" type="button" data-move="down" aria-label="Move ${escapeHtml(layer.name)} down" ${displayIndex === displayLayers.length - 1 || layer.locked ? "disabled" : ""}>↓</button>
+        </span>
         <button class="layer-lock${layer.locked ? " on" : ""}" type="button" aria-label="${layer.locked ? "Unlock" : "Lock"} ${escapeHtml(layer.name)}">${layer.locked ? ICONS.lock : ICONS.unlock}</button>
       `;
+      row.querySelector('[data-move="up"]').addEventListener("click", (event) => {
+        event.stopPropagation();
+        moveRowByButton("layer", layer.id, -1);
+      });
+      row.querySelector('[data-move="down"]').addEventListener("click", (event) => {
+        event.stopPropagation();
+        moveRowByButton("layer", layer.id, 1);
+      });
       row.querySelector(".layer-eye").addEventListener("click", (event) => {
         event.stopPropagation();
         if (layer.locked) {
@@ -1121,7 +1320,38 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
       } else {
         grip.className = "layer-grip-spacer";
       }
+      let moves = null;
+      if (kind === "screen") {
+        const screenIds = screens.map((item) => item.id);
+        const index = screenIds.indexOf(id);
+        moves = document.createElement("span");
+        moves.className = "layer-moves";
+        const up = document.createElement("button");
+        up.type = "button";
+        up.className = "layer-move";
+        up.dataset.move = "up";
+        up.textContent = "↑";
+        up.setAttribute("aria-label", `Move ${name} up`);
+        up.disabled = locked || index === 0;
+        up.addEventListener("click", (event) => {
+          event.stopPropagation();
+          moveRowByButton("screen", id, -1);
+        });
+        const down = document.createElement("button");
+        down.type = "button";
+        down.className = "layer-move";
+        down.dataset.move = "down";
+        down.textContent = "↓";
+        down.setAttribute("aria-label", `Move ${name} down`);
+        down.disabled = locked || index === screenIds.length - 1;
+        down.addEventListener("click", (event) => {
+          event.stopPropagation();
+          moveRowByButton("screen", id, 1);
+        });
+        moves.append(up, down);
+      }
       row.append(grip, eye, main, owner, lock);
+      if (moves) row.append(moves);
       if (kind === "screen") attachReorder(row, { list, kind: "screen", id, locked });
       list.append(row);
     };
@@ -1278,6 +1508,33 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     }
     event.preventDefault();
     updateRowDragIndicator(event);
+  }
+
+  function moveRowByButton(kind, id, delta) {
+    if (isRowLocked(kind, id)) {
+      toast("That row is locked. Unlock it in Layers first.");
+      return;
+    }
+    const displayIds =
+      kind === "screen"
+        ? (store.doc.screens || []).map((screen) => screen.id)
+        : (activePaintDoc().layers || []).map((layer) => layer.id).reverse();
+    const index = displayIds.indexOf(id);
+    const next = index + delta;
+    if (index < 0 || next < 0 || next >= displayIds.length) return;
+    [displayIds[index], displayIds[next]] = [displayIds[next], displayIds[index]];
+    applyRowReorder(kind, displayIds);
+    renderLayers();
+    requestAnimationFrame(() => {
+      const selector =
+        kind === "screen"
+          ? `.page-layer-row[data-kind="screen"][data-ui-layer="${id}"]`
+          : `.layer-row[data-layer-id="${id}"]`;
+      const row = document.querySelector(selector);
+      const button = row && row.querySelector('[data-move="up"], [data-move="down"]');
+      if (button && !button.disabled) button.focus();
+      else if (row && typeof row.focus === "function") row.focus();
+    });
   }
 
   function applyRowReorder(kind, finalIds) {
@@ -2218,6 +2475,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     if (document.body.dataset.mode === "builder") return;
     if (document.body.classList.contains("presentation-open")) return;
     if (document.body.classList.contains("start-open")) return;
+    if (openSheetId) return;
     const tag = document.activeElement ? document.activeElement.tagName : "";
     if (/input|textarea|select/i.test(tag)) return;
     const meta = event.metaKey || event.ctrlKey;
@@ -2286,6 +2544,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
 
   return {
     toast,
+    closeSheets: () => closeSheets(),
     setAgent(instance) {
       agent = instance;
       syncAgent();

@@ -36,6 +36,7 @@
         <div class="doc-block">
           <span class="doc-name" id="doc-name">Untitled</span>
           <span class="doc-meta" id="doc-meta">—</span>
+          <button class="save-status" id="paint-save-status" type="button" hidden>Saved on this device</button>
           <span class="presence-line" id="paint-presence" hidden></span>
         </div>
         <div class="mode-switch" role="tablist" aria-label="Mode">
@@ -86,6 +87,7 @@
         <div class="doc-block">
           <span class="doc-name" id="ui-doc-name">Untitled</span>
           <span class="doc-meta" id="ui-doc-meta">—</span>
+          <button class="save-status" id="ui-save-status" type="button" hidden>Saved on this device</button>
           <span class="presence-line" id="ui-presence" hidden></span>
         </div>
         <div class="mode-switch" role="tablist" aria-label="Mode">
@@ -175,6 +177,13 @@
       <div class="builder-stage" id="builder-stage">
         <div class="builder-board" id="builder-board"></div>
       </div>
+      <div class="builder-zoom" id="builder-zoom" role="group" aria-label="Board zoom">
+        <button type="button" data-zoom="fit">Fit</button>
+        <button type="button" data-zoom="actual">Actual size</button>
+        <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+        <span class="builder-zoom-label" id="ui-zoom-label" aria-live="polite">Fit</span>
+        <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+      </div>
       <div class="builder-selbar" id="builder-selbar" hidden>
         <span class="sel-name" id="ui-sel-name">—</span>
         <div class="sel-actions">
@@ -220,6 +229,13 @@
         <button class="menu-row" id="btn-save-doc" type="button">
           <span>Save .paint</span><span class="menu-note">the whole page · download</span>
         </button>
+        <button class="menu-row" id="btn-save-status" type="button">
+          <span>Save status</span><span class="menu-note" id="save-status-note">Saved on this device</span>
+        </button>
+        <div class="button-row save-menu-actions">
+          <button class="btn small ghost" id="btn-save-retry" type="button" hidden>Retry</button>
+          <button class="btn small ghost" id="btn-save-download" type="button">Download a copy</button>
+        </div>
         <button class="menu-row" id="btn-history" type="button">
           <span>History…</span><span class="menu-note">snapshots</span>
         </button>
@@ -234,6 +250,12 @@
         </button>
         <button class="menu-row" id="btn-ui-overlay" type="button" aria-pressed="true">
           <span>UI layout under the strokes</span><span class="menu-note" id="ui-overlay-state">shown</span>
+        </button>
+        <button class="menu-row" id="btn-find" type="button">
+          <span>Find on board…</span><span class="menu-note">screens and nodes</span>
+        </button>
+        <button class="menu-row" id="btn-offline" type="button">
+          <span>Make available offline</span><span class="menu-note" id="offline-note">prepares this studio</span>
         </button>
         <button class="menu-row" id="btn-present" type="button">
           <span>Present…</span><span class="menu-note">full-screen viewer</span>
@@ -419,6 +441,15 @@
           <button type="button" data-pressure="firm">Firm</button>
         </div>
       </div>
+      <div class="field">
+        <span class="field-label">Brush presets</span>
+        <div class="brush-presets" id="brush-presets" role="list"></div>
+        <div class="brush-preset-save-row">
+          <input class="text-input" id="brush-preset-name" type="text" maxlength="32" placeholder="Preset name" autocomplete="off" spellcheck="false" aria-label="Preset name" />
+          <button class="btn small" id="brush-preset-save" type="button">Save current brush</button>
+        </div>
+        <p class="hint tight" id="brush-preset-note">Up to eight presets for Pen, Marker, Pencil, Chalk, Watercolour and Airbrush. They stay on this device and never rewrite strokes.</p>
+      </div>
       <p class="hint">Every brush and shape tool uses this colour. The eraser ignores it and takes pixels away instead.</p>
     </section>
 
@@ -463,6 +494,11 @@
           <button type="button" data-repeats="8">8</button>
         </div>
       </div>
+      <label class="field row-field pen-only-field">
+        <span class="field-label">Pencil drawing only</span>
+        <input type="checkbox" id="guide-pen-only" />
+      </label>
+      <p class="hint tight" id="pen-only-note">Off by default. When on, one finger leaves no marks or curve anchors; two fingers still pan and zoom, and Pencil, mouse and the eyedropper still work.</p>
       <p class="hint">Symmetry mirrors or repeats every stroke around the page centre as you draw it; the copies are on the same layer and undo with it. Guides are never exported.</p>
     </section>
 
@@ -592,8 +628,18 @@
         <button class="menu-row" id="ui-btn-save-doc" type="button">
           <span>Save .ui</span><span class="menu-note">the whole page · download</span>
         </button>
+        <button class="menu-row" id="ui-btn-save-status" type="button">
+          <span>Save status</span><span class="menu-note" id="ui-save-status-note">Saved on this device</span>
+        </button>
+        <div class="button-row save-menu-actions">
+          <button class="btn small ghost" id="ui-btn-save-retry" type="button" hidden>Retry</button>
+          <button class="btn small ghost" id="ui-btn-save-download" type="button">Download a copy</button>
+        </div>
         <button class="menu-row" id="ui-btn-menu-tokens" type="button">
           <span>Tokens…</span><span class="menu-note">colour, space, radius, type</span>
+        </button>
+        <button class="menu-row" id="ui-btn-menu-contrast" type="button">
+          <span>Contrast check…</span><span class="menu-note">audit visible text and buttons</span>
         </button>
         <button class="menu-row" id="ui-btn-menu-history" type="button">
           <span>History…</span><span class="menu-note">snapshots</span>
@@ -603,6 +649,12 @@
         </button>
         <button class="menu-row" id="ui-btn-menu-code" type="button">
           <span>Code handoff…</span><span class="menu-note">HTML, CSS, SwiftUI</span>
+        </button>
+        <button class="menu-row" id="ui-btn-find" type="button">
+          <span>Find on board…</span><span class="menu-note">screens and nodes</span>
+        </button>
+        <button class="menu-row" id="ui-btn-offline" type="button">
+          <span>Make available offline</span><span class="menu-note" id="ui-offline-note">prepares this studio</span>
         </button>
         <button class="menu-row" id="ui-btn-present" type="button">
           <span>Present…</span><span class="menu-note">full-screen viewer</span>
@@ -617,6 +669,22 @@
       <input type="file" id="ui-file-open" accept=".page,.paint,.ui,application/json,.json" hidden />
     </section>
 
+    <section class="sheet ui-sheet tall" id="sheet-find" aria-hidden="true" aria-labelledby="ui-find-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-find-title">Find on board</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <label class="field">
+        <span class="field-label">Search screens and nodes</span>
+        <input class="text-input" id="ui-find-input" type="search" placeholder="Screen or layer name" autocomplete="off" spellcheck="false" />
+      </label>
+      <p class="hint tight" id="ui-find-count" role="status" aria-live="polite">Type a name to find screens and layers.</p>
+      <div class="ui-tree ui-find-results" id="ui-find-results"></div>
+    </section>
+
     <section class="sheet ui-sheet tall" id="sheet-ui-inspector" aria-hidden="true" aria-labelledby="ui-inspector-title">
       <div class="sheet-grip"></div>
       <div class="sheet-head">
@@ -626,6 +694,18 @@
         </button>
       </div>
       <div id="ui-inspector-body"></div>
+    </section>
+
+    <section class="sheet ui-sheet tall" id="sheet-ui-contrast" aria-hidden="true" aria-labelledby="ui-contrast-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="ui-contrast-title">Contrast</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint tight" id="ui-contrast-count" role="status" aria-live="polite">Checking…</p>
+      <div class="contrast-issue-list" id="ui-contrast-list"></div>
     </section>
 
     <section class="sheet ui-sheet tall" id="sheet-ui-library" aria-hidden="true" aria-labelledby="ui-library-title">
@@ -660,7 +740,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
       </div>
-      <p class="hint">HTML/CSS is one self-contained page, SwiftUI is one Swift file with tokens, component views and screens, Screens PDF is one PDF with a page per visible screen sized to the screen, .ui is the document itself, and Page bundle is one zip with index.html, styles.css, the painted PNG, SwiftUI, .ui and a README.</p>
+      <p class="hint">HTML/CSS is one self-contained page, Interactive HTML prototype is one self-contained clickable file with linked screens and a Back button, SwiftUI is one Swift file with tokens, component views and screens, Screens PDF is one PDF with a page per visible screen sized to the screen, Screens PNGs is one zip with a 2× PNG per visible screen named after the screen, Design tokens JSON is a DTCG 2025.10 subset for colour, space, radius, size and fonts, .ui is the document itself, and Page bundle is one zip with index.html, styles.css, the painted PNG, SwiftUI, .ui and a README.</p>
       <div class="field ui-scope-field">
         <span class="field-label">Include</span>
         <div class="seg" id="ui-export-scope">
@@ -804,6 +884,17 @@
     </section>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <section class="save-warning" id="save-warning" role="alertdialog" aria-modal="false" aria-labelledby="save-warning-title" hidden>
+      <div class="save-warning-copy">
+        <strong id="save-warning-title">This page is not saved</strong>
+        <span>Keep editing, download a copy, or leave without saving.</span>
+      </div>
+      <div class="save-warning-actions">
+        <button class="btn small ghost" id="save-warning-download" type="button">Download a copy</button>
+        <button class="btn small ghost" id="save-warning-keep" type="button">Keep editing</button>
+        <button class="btn small danger" id="save-warning-leave" type="button">Leave without saving</button>
+      </div>
+    </section>
 
     <script>
       // If anything keeps ProgrammArtist from starting, say it instead of showing a blank page.

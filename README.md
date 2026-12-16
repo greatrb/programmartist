@@ -11,6 +11,8 @@ variants, exported as HTML/CSS, SwiftUI, Screens PDF or a page bundle.
 
 **Repo:** [ProgrammArtist on GitHub](https://github.com/greatrb/paint) ·
 **Live:** [ProgrammArtist](https://paint-17lh.freemilk.app/)
+**Promo:** [30-second film, 16:9](docs/promo/programmartist-promo-30s-16x9.mp4) ·
+[vertical cut, 9:16](docs/promo/programmartist-promo-30s-9x16.mp4)
 
 ## What it is
 
@@ -188,14 +190,94 @@ screen, preview and export follows.
   Danger), Card (Paper, Ink) and Badge (Accent, AI). Select any frame or stack and
   **Make component** to turn it into a reusable template; insert instances from
   **Components**, switch their variant and edit their props in the inspector, or
-  add a new variant cloned from the current one.
+  add a new variant cloned from the current one. **Detach** on an instance
+  replaces it with a resolved frame at the same position and size, its text and
+  styles baked in, so it can be edited freely without touching the component.
+- **Contrast checks.** Selecting a text or button node shows its contrast ratio
+  in the inspector against the nearest opaque background behind it, walking up
+  through frames and stacks to the screen background, with AA and AAA pass/fail
+  labels for normal and large text. The readout updates live when tokens or
+  styles change and never modifies the page. **Document → Contrast check…**
+  audits every visible screen's visible text and button nodes, lists the AA
+  failures grouped by screen with colour swatches, ratio and a red **Fails AA**
+  badge, updates live, and opens the selected node's inspector when a row is
+  tapped; when everything passes it shows the seal and **No contrast issues**.
+- **Screen links.** Selecting a frame or button shows a **Link** control in the
+  inspector that points it at any other screen (hidden ones are labelled
+  `(hidden)`), or **No link** to clear it. Linked nodes carry a small chain
+  badge on the board, and setting or clearing a link is one undo step. In
+  Presentation, tapping a linked frame or button jumps to its target screen
+  when the target is visible; links to hidden or missing screens are ignored,
+  and exports render exactly as before.
+- **Trustworthy autosave.** The top bar shows **Saving…**, **Saved on this
+  device** with the last confirmed time, or **Not saved**. Document → **Save
+  status** offers Retry and Download a copy on failure; leaving an unsaved page
+  opens a bar with Download a copy, Keep editing and Leave without saving.
+  Saves are serialized against page and revision, and storage keeps a
+  versioned record that prefers the newest valid save when IndexedDB and the
+  fallback both hold data (older raw documents still open).
+- **Keyboard-friendly sheets.** Open Paint and Screens sheets are modal dialogs:
+  Tab and Shift+Tab stay inside, Escape closes only that sheet, background
+  controls are inert, and focus returns to the opener. The start screen and
+  Presentation keep their own focus rules.
+- **Reorder without dragging.** Paint-layer and screen rows in Layers also have
+  Move up and Move down buttons, disabled at boundaries and for locked rows.
+  They use the same one-undo reorder commit as dragging and restore focus to
+  the row.
+- **Find on board.** Document → **Find on board…** searches visible screen and
+  node names, groups results by screen with type, ancestor path and lock
+  markers, and selects a screen or node without changing the document or undo.
+- **Board zoom.** Fit, Actual size and −/+ controls by the Screens stage step
+  through 25%, 50%, 75%, 100%, 150% and 200%; drag and smart-guide math follow
+  the chosen scale, Fit restores per-screen fit, and the active board is
+  centered.
+- **Duplicate a screen.** Each screen row has Duplicate: a locked screen
+  refuses, the copy is inserted after its source with fresh node ids and keeps
+  its dimensions, visibility, background, locks, component references and
+  links; the copy shares the same painting, and Undo removes only the copy.
+- **Pencil drawing only.** Paint → Guides offers a device-local **Pencil
+  drawing only** switch (off by default). One finger leaves no marks or curve
+  anchors, two fingers still pan/zoom, and Pencil, mouse and the eyedropper
+  still work.
+- **Brush presets.** The Brush sheet saves up to eight named presets for Pen,
+  Marker, Pencil, Chalk, Watercolour and Airbrush (tool, colour, size, opacity
+  and pressure); apply, rename or delete them, with inline guidance instead of
+  silent eviction.
+- **Local image import.** An ordinary image node's inspector can embed a PNG or
+  JPEG (up to 12 MiB and 40 megapixels, resized to 1600 px, encoded under
+  2 MiB) as a bounded data URL that travels with the page, Presentation and
+  exports; no upload is involved.
+- **Image descriptions.** Ordinary image nodes get an Image description field
+  and Decorative image switch. HTML/CSS and Page bundle exports use `alt` or
+  skip decorative images for assistive technology, SwiftUI emits the matching
+  accessibility modifier, and visual output is unchanged.
+- **Design tokens JSON.** Screens Export downloads `<page>.tokens.json` in a
+  deterministic DTCG 2025.10 literal subset for colour, space, radius, size and
+  font tokens; aliases and unconvertible values are skipped and reported.
+- **Large boards stay smooth.** The Screens board keeps every screen's
+  footprint but mounts its painted backdrop only when active or within one
+  stage viewport (via IntersectionObserver, falling back to eager mounting),
+  and live drags redraw only the active board.
+- **Offline studio.** Document → **Make available offline** registers a
+  same-scope service worker that precaches the app's HTML, CSS, modules and
+  icons after one online visit. Return visits can open, edit, save and export
+  without a network; API calls, remote images, non-GET requests, promo files
+  and downloads are never intercepted, and updates wait for open tabs to
+  close.
 - **Code handoff.** **Document → Code handoff** shows the generated HTML, CSS and
   SwiftUI for the active screen, ready to copy.
 - **Exports.** HTML/CSS as one self-contained page (tokens as CSS custom
-  properties, stacks as flexbox), SwiftUI as one Swift file (token constants,
+  properties, stacks as flexbox), **Interactive HTML prototype** as one
+  self-contained clickable file with one section per visible screen in board
+  order, linked frames and buttons navigating between visible screens and a
+  corner Back control, SwiftUI as one Swift file (token constants,
   a view per component variant, a view per screen, `#Preview`), **Screens PDF**
   — one PDF with a page per visible screen in board order, each page sized to
-  that screen with its painted layers fitted behind the vector UI — the `.ui`
+  that screen with its painted layers fitted behind the vector UI, and internal
+  GoTo links over linked frames and buttons whose target screen is visible;
+  hidden or missing targets are ignored — **Screens
+  PNGs** — one zip with a 2× PNG per visible screen, named after the screen and
+  built from the screen background, its painted layers and its UI — the `.ui`
   document itself, and **Page bundle** — one zip with `index.html`,
   `styles.css`, the painted layers as `painted-layers.png` (and one PNG per
   paint page when screens have their own) referenced by the HTML, the SwiftUI
@@ -237,7 +319,9 @@ screen, preview and export follows.
   wordmark and screen name at top left, a Close button at top right, and a
   compact pill at the bottom with Previous, Next and an `n of m` counter. Arrow
   keys, the pill buttons and a horizontal swipe move through visible screens
-  without changing the document, active screen or undo stack; **Esc** or
+  without changing the document, active screen or undo stack; tapping a frame
+  or button with a screen link jumps to its target, while taps on unlinked
+  nodes do nothing; **Esc** or
   **Close** returns to the mode it came from, with no editor chrome, handles,
   guides or selection outlines showing.
 - **History.** Either Document menu has **History…**: save a named snapshot of
@@ -339,15 +423,15 @@ HTML/CSS, SwiftUI and Screens PDF exports come out of the live document.
 protocol, the lock, pressure, the replay, watercolour and chalk, print, SVG, PDF,
 PNG, symmetry, render determinism and the example script — plus the `.ui` model,
 tokens, variants and instances, stack layout, every `uiAgent` command, script
-replay, the Screens exports and the multi-page Screens PDF, smart guides and snapping, rearranging layers and
+replay, the Screens exports (including Screens PDF and the Screens PNGs zip), smart guides and snapping, rearranging layers and
 screens, the curve pen's sampling and gestures, the shape tools, radial symmetry
 repeats and rotated petal copies, per-screen paint pages and their reuse, the
 start screen page sizes and template designs, the eyedropper and recent
-colours, duplicating layers, nudging nodes with the arrow keys, the Page bundle
-zip and Presentation mode's viewer and navigation. The headless run also checks
+colours, duplicating layers, nudging nodes with the arrow keys, colour contrast
+readouts, screen links and clickable Presentation navigation, the Page bundle zip and Presentation mode's viewer and navigation. The headless run also checks
 the ProgrammArtist mark and labeled mode switch, 44px chrome targets, AA contrast tokens,
-the docked view toggle, focused sheet dialogs and the start screen's back
-action.
+the docked view toggle, focused sheet dialogs, the contrast readout's live
+updates and the start screen's back action.
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the checks on
 every push. The live site above is the FreeMilk public site: tap **Publish** in
@@ -379,7 +463,9 @@ the person who published it can see.
 | `js/ui-model.js` | the `.ui` model, tokens, components/variants, stack layout, `UiStore` |
 | `js/ui-preview.js` | the builder preview and smart-guide layer: the same CSS mapping the HTML export uses |
 | `js/snap.js` | smart guides and snapping geometry for dragging and resizing nodes |
-| `js/ui-export.js` | HTML/CSS, SwiftUI, Screens PDF, `.ui` and Page bundle exports |
+| `js/ui-export.js` | HTML/CSS, SwiftUI, Screens PDF, Screens PNGs, DTCG tokens JSON, `.ui` and Page bundle exports |
+| `js/ui-focus.js` | modal sheet focus trapping, inertness and focus restore |
+| `sw.js` | the offline app-shell service worker |
 | `js/zip.js` | the dependency-free ZIP writer for the Page bundle |
 | `js/ui-agent.js` | `window.uiAgent` and the `.ui` command protocol |
 | `js/ui-main.js` | the Screens chrome: stage, selection, inspector, library, tokens, code handoff |

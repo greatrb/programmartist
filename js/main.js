@@ -24,6 +24,7 @@ import { PAGE_TEMPLATES, createPageFromTemplate } from "./templates.js";
 import { listRecentPages, recentEntry, saveRecentList, upsertRecentPage } from "./recents.js";
 import { initStartScreen } from "./start-screen.js";
 import { initPresentation } from "./presentation.js";
+import { exportDocument, fileName, saveBlob } from "./export.js";
 
 const byId = (id) => document.getElementById(id);
 
@@ -81,19 +82,140 @@ let pageOpen = false;
 let recentPages = [];
 let currentRecentId = null;
 let recentDirty = false;
+let editRevision = 0;
+let savedRevision = 0;
+let saveToken = 0;
+let saveState = "saved";
+let lastSavedAt = null;
+let lastSavedDoc = null;
+let saveQueue = Promise.resolve(true);
+
+function saveStatusText() {
+  if (!pageOpen) return "";
+  if (saveState === "error") return "Not saved";
+  if (saveState === "saving" || savedRevision < editRevision) return "Saving…";
+  if (lastSavedAt) {
+    const date = new Date(lastSavedAt);
+    const time = Number.isNaN(date.getTime())
+      ? ""
+      : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    return time ? `Saved on this device · ${time}` : "Saved on this device";
+  }
+  return "Saved on this device";
+}
+
+function updateSaveStatus() {
+  const text = saveStatusText();
+  for (const id of ["paint-save-status", "ui-save-status"]) {
+    const button = byId(id);
+    if (!button) continue;
+    button.textContent = text;
+    button.hidden = !pageOpen;
+    button.dataset.state = saveState;
+    button.title = saveState === "error" ? "Open Document → Save status to retry or download a copy" : "Autosave on this device";
+  }
+  for (const id of ["save-status-note", "ui-save-status-note"]) {
+    const note = byId(id);
+    if (note) note.textContent = saveState === "error" ? "Not saved — retry or download" : text;
+  }
+  for (const id of ["btn-save-retry", "ui-btn-save-retry"]) {
+    const retry = byId(id);
+    if (retry) retry.hidden = saveState !== "error";
+  }
+  if (saveState !== "error") {
+    const warning = byId("save-warning");
+    if (warning) warning.hidden = true;
+    pendingLeave = null;
+  }
+}
+
+async function downloadLatestPage() {
+  const doc = lastSavedDoc || store.doc;
+  try {
+    const result = await exportDocument(doc, "paint");
+    const name = fileName(doc, "page");
+    await saveBlob(result.blob, name);
+    ui.toast(`Downloaded ${name}`);
+  } catch (error) {
+    ui.toast(error.message || "That download failed.");
+  }
+}
 
 function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = 0;
   // Never keep a rehearsal: while a script is previewed the page on screen is
   // not the real page, and writing it would lose the real one on reload.
-  if (store.previewing || !pageOpen) return;
-  savePageDocument(store.doc).catch(() => {});
-  if (recentDirty) {
-    recentDirty = false;
-    rememberCurrent();
-  }
+  if (store.previewing || !pageOpen) return Promise.resolve(false);
+  const snapshot = store.doc;
+  const revision = editRevision;
+  const token = saveToken;
+  saveState = "saving";
+  updateSaveStatus();
+  const run = async () => {
+    let ok = false;
+    try {
+      ok = await savePageDocument(snapshot);
+    } catch (error) {
+      ok = false;
+    }
+    // An older write must never clear a newer edit, another page or a newer failure.
+    if (token !== saveToken) return ok;
+    if (ok) {
+      lastSavedDoc = snapshot;
+      lastSavedAt = new Date().toISOString();
+      if (revision >= savedRevision) savedRevision = revision;
+    }
+    if (revision === editRevision) {
+      saveState = ok ? "saved" : "error";
+      if (ok && recentDirty) {
+        recentDirty = false;
+        rememberCurrent();
+      }
+      updateSaveStatus();
+    } else if (ok) {
+      saveState = "saving";
+      updateSaveStatus();
+    }
+    return ok;
+  };
+  saveQueue = saveQueue.then(run, run);
+  return saveQueue;
 }
+
+let pendingLeave = null;
+
+function showSaveWarning(action) {
+  pendingLeave = action || null;
+  const warning = byId("save-warning");
+  if (!warning) return;
+  warning.hidden = false;
+  byId("save-warning-keep")?.focus({ preventScroll: true });
+}
+
+function hideSaveWarning() {
+  const warning = byId("save-warning");
+  if (warning) warning.hidden = true;
+  pendingLeave = null;
+}
+
+function confirmLeaveIfUnsaved(action) {
+  if (saveState !== "error") return true;
+  showSaveWarning(action);
+  return false;
+}
+
+byId("save-warning-download")?.addEventListener("click", () => {
+  downloadLatestPage();
+});
+byId("save-warning-keep")?.addEventListener("click", hideSaveWarning);
+byId("save-warning-leave")?.addEventListener("click", () => {
+  const action = pendingLeave;
+  const warning = byId("save-warning");
+  if (warning) warning.hidden = true;
+  pendingLeave = null;
+  if (action) action();
+});
 
 function samePageContent(left, right) {
   if (!left || !right) return false;
@@ -114,31 +236,53 @@ function rememberCurrent(at = new Date().toISOString()) {
 
 /** Open a page as the current one, keeping the page being left in Recent. */
 function adoptPage(doc, options = {}) {
-  if (!doc || typeof doc !== "object") return;
+  if (!doc || typeof doc !== "object") return false;
+  if (
+    pageOpen &&
+    options.force !== true &&
+    !confirmLeaveIfUnsaved(() => adoptPage(doc, { ...options, force: true, leaveWithoutSaving: true }))
+  ) {
+    return false;
+  }
   if (view && typeof view.cancelCurve === "function") view.cancelCurve();
   const record = pageOpen ? options.record !== false : false;
   if (pageOpen) {
     rememberCurrent();
-    savePageDocument(store.doc).catch(() => {});
+    if (options.leaveWithoutSaving !== true) saveNow();
   }
   pageOpen = true;
   currentRecentId = options.recentId || uid("recent");
+  saveToken += 1;
+  editRevision += 1;
+  savedRevision = 0;
+  lastSavedAt = null;
+  lastSavedDoc = null;
+  saveState = "saving";
   store.setDocument(doc, { record });
   clearTimeout(saveTimer);
   saveTimer = 0;
   recentDirty = false;
   rememberCurrent();
-  savePageDocument(store.doc).catch(() => {});
+  updateSaveStatus();
+  saveNow();
   const activePaint = paintDocFor(store.doc, store.activeScreenId);
   lastCanvasSize = `${activePaint.canvas.width}x${activePaint.canvas.height}`;
   view.fit();
   view.requestRender();
   if (startScreen) startScreen.close();
+  return true;
 }
 
-function openStartScreen() {
-  if (saveTimer) saveNow();
+function openStartScreen(options = {}) {
+  if (
+    options.force !== true &&
+    !confirmLeaveIfUnsaved(() => openStartScreen({ force: true, leaveWithoutSaving: true }))
+  ) {
+    return false;
+  }
+  if (saveTimer && options.leaveWithoutSaving !== true) saveNow();
   if (startScreen) startScreen.open();
+  return true;
 }
 
 let lastCanvasSize = "";
@@ -158,6 +302,9 @@ store.on((event) => {
   if (event && event.hint && event.hint.live) return;
   if (event && (event.type === "active" || event.type === "active-screen")) return;
   recentDirty = true;
+  editRevision += 1;
+  saveState = "saving";
+  updateSaveStatus();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 700);
 });
@@ -200,6 +347,9 @@ recentPages = await listRecentPages();
 if (page) {
   store.setDocument(page, { record: false });
   pageOpen = true;
+  lastSavedDoc = page;
+  saveState = "saved";
+  updateSaveStatus();
   const match = recentPages.find((entry) => entry.doc && samePageContent(entry.doc, page));
   if (match) {
     currentRecentId = match.id;
@@ -217,7 +367,7 @@ startScreen = initStartScreen({
   onTemplate: (template) => {
     try {
       const doc = createPageFromTemplate(template);
-      adoptPage(doc);
+      if (adoptPage(doc) === false) return;
       ui.toast(`${template.name} — ${template.width} × ${template.height}.`);
     } catch (error) {
       ui.toast(error.message || "That template could not be created.");
@@ -226,14 +376,14 @@ startScreen = initStartScreen({
   onRecent: (entry) => {
     try {
       const doc = normalizePage(entry.doc, { repair: true });
-      adoptPage(doc, { recentId: entry.id });
+      if (adoptPage(doc, { recentId: entry.id }) === false) return;
       ui.toast(`Opened ${doc.name}.`);
     } catch (error) {
       ui.toast(error.message || "That page could not be opened.");
     }
   },
   onImport: (doc) => {
-    adoptPage(doc);
+    if (adoptPage(doc) === false) return;
     ui.toast(`Opened ${doc.name}.`);
   },
   onContinue: () => {
@@ -244,7 +394,7 @@ startScreen = initStartScreen({
     const blank = PAGE_TEMPLATES[0];
     try {
       const doc = createPageFromTemplate(blank);
-      adoptPage(doc);
+      if (adoptPage(doc) === false) return;
       ui.toast(`${blank.name} — ${doc.canvas.width} × ${doc.canvas.height}.`);
     } catch (error) {
       ui.toast(error.message || "A blank page could not be created.");
@@ -365,6 +515,77 @@ window.paint.presentation = presentation;
 window.uiAgent = builder.agent.api;
 window.screens = { store, agent: builder.agent, builder };
 
+function openFindOnBoard() {
+  if (ui) ui.closeSheets();
+  if (document.body.dataset.mode !== "builder") setMode("builder");
+  builder.openFind();
+}
+byId("btn-find")?.addEventListener("click", openFindOnBoard);
+byId("ui-btn-find")?.addEventListener("click", () => builder.openFind());
+
+const OFFLINE_KEY = "paint.offlineReady";
+
+function setOfflineNote(text) {
+  for (const id of ["offline-note", "ui-offline-note"]) {
+    const note = byId(id);
+    if (note) note.textContent = text;
+  }
+}
+
+function syncOfflineNote() {
+  try {
+    if (localStorage.getItem(OFFLINE_KEY) === "1" && navigator.serviceWorker && navigator.serviceWorker.controller) {
+      setOfflineNote("Offline ready on this device");
+    }
+  } catch (error) {
+    // Private browsing can refuse storage; the default note stands.
+  }
+}
+
+async function prepareOffline() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) {
+    setOfflineNote("Offline needs a supported secure browser");
+    ui.toast("This browser cannot keep ProgrammArtist offline.");
+    return;
+  }
+  setOfflineNote("Preparing the studio…");
+  ui.toast("Caching this studio for offline use…");
+  try {
+    const reg = await navigator.serviceWorker.register("./sw.js");
+    const pending = reg.installing || reg.waiting;
+    if (!reg.active && pending && pending.state !== "activated") {
+      await new Promise((resolve, reject) => {
+        const done = () => {
+          if (pending.state === "activated") {
+            pending.removeEventListener("statechange", done);
+            resolve();
+          } else if (pending.state === "redundant") {
+            pending.removeEventListener("statechange", done);
+            reject(new Error("The offline cache could not be prepared."));
+          }
+        };
+        pending.addEventListener("statechange", done);
+        done();
+      });
+    }
+    await navigator.serviceWorker.ready;
+    try {
+      localStorage.setItem(OFFLINE_KEY, "1");
+    } catch (error) {
+      // The cache still works this visit even if the flag cannot be kept.
+    }
+    setOfflineNote("Offline ready on this device");
+    ui.toast("Offline ready — reopen this page without a network.");
+  } catch (error) {
+    setOfflineNote("Offline preparation failed. Try again while online.");
+    ui.toast(error.message || "Offline preparation failed.");
+  }
+}
+
+byId("btn-offline")?.addEventListener("click", prepareOffline);
+byId("ui-btn-offline")?.addEventListener("click", prepareOffline);
+syncOfflineNote();
+
 function syncQuickVisibility() {
   const button = byId("btn-quick-visibility");
   if (!button) return;
@@ -465,6 +686,31 @@ function syncDocumentTitle() {
 
 store.on(syncDocumentTitle);
 syncDocumentTitle();
+
+for (const id of ["paint-save-status", "ui-save-status"]) {
+  byId(id)?.addEventListener("click", () => {
+    if (document.body.dataset.mode === "builder") byId("ui-btn-menu")?.click();
+    else byId("btn-menu")?.click();
+  });
+}
+for (const id of ["btn-save-retry", "ui-btn-save-retry"]) {
+  byId(id)?.addEventListener("click", () => {
+    if (pageOpen) {
+      editRevision = Math.max(editRevision, savedRevision + 1);
+      saveNow();
+    }
+  });
+}
+for (const id of ["btn-save-download", "ui-btn-save-download"]) {
+  byId(id)?.addEventListener("click", () => downloadLatestPage());
+}
+for (const id of ["btn-save-status", "ui-btn-save-status"]) {
+  byId(id)?.addEventListener("click", () => {
+    if (!pageOpen) return;
+    if (saveState === "error") saveNow();
+    else ui.toast(lastSavedAt ? saveStatusText() : "Saved on this device.");
+  });
+}
 
 setMode(initialMode);
 if (!pageOpen) startScreen.open();

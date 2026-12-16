@@ -115,6 +115,172 @@ export function resolveValue(tokens, value) {
   return value;
 }
 
+/* --------------------------------------------------------------- contrast */
+
+export function parseColorValue(value) {
+  const text = String(value ?? "").trim().toLowerCase();
+  if (!text) return null;
+  if (text === "transparent" || text === "none") return { r: 0, g: 0, b: 0, a: 0 };
+  if (text === "white") return { r: 255, g: 255, b: 255, a: 1 };
+  if (text === "black") return { r: 0, g: 0, b: 0, a: 1 };
+  if (text === "gray" || text === "grey") return { r: 128, g: 128, b: 128, a: 1 };
+  if (text.startsWith("#")) {
+    const hex = text.slice(1);
+    if (!/^[0-9a-f]+$/.test(hex) || ![3, 4, 6, 8].includes(hex.length)) return null;
+    const full = hex.length <= 4 ? hex.split("").map((part) => part + part).join("") : hex;
+    const alpha = full.length === 8 ? parseInt(full.slice(6, 8), 16) / 255 : 1;
+    return {
+      r: parseInt(full.slice(0, 2), 16),
+      g: parseInt(full.slice(2, 4), 16),
+      b: parseInt(full.slice(4, 6), 16),
+      a: clamp(alpha, 0, 1),
+    };
+  }
+  const fn = text.match(/^rgba?\((.+)\)$/);
+  if (fn) {
+    const parts = fn[1].replace(/\//g, " ").split(/[,\s]+/).filter(Boolean);
+    if (parts.length < 3) return null;
+    const channel = (part) => (part.endsWith("%") ? (Number.parseFloat(part) / 100) * 255 : Number.parseFloat(part));
+    const r = clamp(channel(parts[0]), 0, 255);
+    const g = clamp(channel(parts[1]), 0, 255);
+    const b = clamp(channel(parts[2]), 0, 255);
+    let a = 1;
+    if (parts[3] != null) {
+      a = parts[3].endsWith("%") ? Number.parseFloat(parts[3]) / 100 : Number.parseFloat(parts[3]);
+    }
+    if (![r, g, b, a].every(Number.isFinite)) return null;
+    return { r, g, b, a: clamp(a, 0, 1) };
+  }
+  return null;
+}
+
+function resolveColorValue(tokens, value) {
+  let raw = value;
+  for (let index = 0; index < 4 && typeof raw === "string" && isTokenRef(raw); index += 1) {
+    raw = resolveValue(tokens, raw);
+  }
+  return parseColorValue(raw);
+}
+
+function compositeColor(foreground, background) {
+  const alpha = foreground.a + background.a * (1 - foreground.a);
+  if (alpha <= 0) return { r: 255, g: 255, b: 255, a: 1 };
+  return {
+    r: (foreground.r * foreground.a + background.r * background.a * (1 - foreground.a)) / alpha,
+    g: (foreground.g * foreground.a + background.g * background.a * (1 - foreground.a)) / alpha,
+    b: (foreground.b * foreground.a + background.b * background.a * (1 - foreground.a)) / alpha,
+    a: alpha,
+  };
+}
+
+function colorChannel(value) {
+  const channel = clamp(value, 0, 255) / 255;
+  return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+}
+
+function colorLuminance(color) {
+  return 0.2126 * colorChannel(color.r) + 0.7152 * colorChannel(color.g) + 0.0722 * colorChannel(color.b);
+}
+
+function contrastBetween(foreground, background) {
+  const a = colorLuminance(foreground);
+  const b = colorLuminance(background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function colorToHex(color) {
+  const byte = (value) => Math.round(clamp(value, 0, 255)).toString(16).padStart(2, "0");
+  return `#${byte(color.r)}${byte(color.g)}${byte(color.b)}`;
+}
+
+/** WCAG contrast ratio between two CSS colours (or token references). */
+export function contrastRatio(foreground, background, tokens = {}) {
+  const fg = resolveColorValue(tokens, foreground);
+  const bg = resolveColorValue(tokens, background);
+  if (!fg || !bg) return null;
+  const opaqueBg = bg.a >= 0.999 ? bg : compositeColor(bg, { r: 255, g: 255, b: 255, a: 1 });
+  const text = fg.a >= 0.999 ? fg : compositeColor(fg, opaqueBg);
+  return contrastBetween(text, opaqueBg);
+}
+
+function findNodeChain(nodes, nodeId, trail = []) {
+  for (const node of nodes || []) {
+    const next = [...trail, node];
+    if (node.id === nodeId) return next;
+    if (Array.isArray(node.children)) {
+      const found = findNodeChain(node.children, nodeId, next);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * Contrast readout for a text or button node: its resolved text colour against
+ * the nearest opaque fill behind it, walking up through frames and stacks to
+ * the screen background. Returns null for any other node. Never mutates doc.
+ */
+export function contrastForNode(doc, screenOrId, nodeId) {
+  if (!doc) return null;
+  const screen =
+    screenOrId && typeof screenOrId === "object"
+      ? screenOrId
+      : screenById(doc, typeof screenOrId === "string" ? screenOrId : null);
+  if (!screen) return null;
+  const chain = findNodeChain(screen.nodes || [], nodeId);
+  if (!chain) return null;
+  const node = chain[chain.length - 1];
+  if (!node || (node.type !== "text" && node.type !== "button")) return null;
+  const tokens = doc.tokens || {};
+
+  let foreground = null;
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const style = chain[index].style || {};
+    if (style.color == null) continue;
+    const parsed = resolveColorValue(tokens, style.color);
+    if (parsed) {
+      foreground = parsed;
+      break;
+    }
+  }
+  if (!foreground) foreground = resolveColorValue(tokens, "$color.ink") || { r: 27, g: 26, b: 24, a: 1 };
+
+  let background = null;
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const style = chain[index].style || {};
+    const fill = style.fill;
+    if (fill == null || fill === "transparent" || fill === "none") continue;
+    const parsed = resolveColorValue(tokens, fill);
+    if (parsed && parsed.a >= 0.999) {
+      background = parsed;
+      break;
+    }
+  }
+  if (!background) {
+    const screenBackground = resolveColorValue(tokens, screen.background);
+    if (screenBackground && screenBackground.a >= 0.999) background = screenBackground;
+    else if (screenBackground && screenBackground.a > 0) {
+      background = compositeColor(screenBackground, { r: 255, g: 255, b: 255, a: 1 });
+    } else {
+      background = { r: 255, g: 255, b: 255, a: 1 };
+    }
+  }
+
+  const textColor = foreground.a >= 0.999 ? foreground : compositeColor(foreground, background);
+  const ratio = contrastBetween(textColor, background);
+  return {
+    ratio,
+    aaNormal: ratio >= 4.5,
+    aaLarge: ratio >= 3,
+    aaaNormal: ratio >= 7,
+    aaaLarge: ratio >= 4.5,
+    foreground: colorToHex(textColor),
+    background: colorToHex(background),
+    nodeId: node.id,
+    type: node.type,
+  };
+}
+
 /** A token or number as pixels: 16, "16", "$space.md". */
 export function resolveNumber(tokens, value, fallback = 0) {
   const resolved = resolveValue(tokens, value);
@@ -313,11 +479,17 @@ export function createNode(type, options = {}) {
   }
   if (kind === "image") {
     node.src = typeof options.src === "string" ? options.src.trim() : "";
+    if (typeof options.altText === "string") node.altText = options.altText.trim().slice(0, 250);
     if (typeof options.paintLayerId === "string" && options.paintLayerId.trim()) {
       node.paintLayerId = options.paintLayerId.trim();
     }
   }
   if (CONTAINERS.has(kind)) node.children = [];
+  if (kind === "frame" || kind === "button") {
+    if (typeof options.linkScreenId === "string" && options.linkScreenId.trim()) {
+      node.linkScreenId = options.linkScreenId.trim().slice(0, 80);
+    }
+  }
   if (kind === "instance") {
     node.componentId = str(options.componentId, "");
     node.variantId = str(options.variantId, "");
@@ -386,11 +558,15 @@ export function normalizeNode(input, options = {}) {
   };
   if (input.visible === false) node.visible = false;
   if (input.locked === true) node.locked = true;
+  if ((type === "frame" || type === "button") && typeof input.linkScreenId === "string" && input.linkScreenId.trim()) {
+    node.linkScreenId = input.linkScreenId.trim().slice(0, 80);
+  }
   if (type === "text" || type === "button") {
     node.text = typeof input.text === "string" ? input.text : defaults.text || "";
   }
   if (type === "image") {
     node.src = typeof input.src === "string" ? input.src.trim() : "";
+    if (typeof input.altText === "string") node.altText = input.altText.trim().slice(0, 250);
     if (typeof input.paintLayerId === "string" && input.paintLayerId.trim()) {
       node.paintLayerId = input.paintLayerId.trim();
     }
@@ -1166,6 +1342,47 @@ export function resolveNode(doc, node) {
   const out = cloneDoc(node);
   if (Array.isArray(node.children)) out.children = node.children.map((child) => resolveNode(doc, child));
   return out;
+}
+
+/**
+ * Replace an instance with the resolved frame it shows: same position and
+ * size, its variant patches, props and style overrides baked into ordinary
+ * nodes. Returns the new frame's id; throws when it is not an instance or is
+ * locked.
+ */
+export function detachInstance(doc, nodeId) {
+  const path = findNodePath(doc, nodeId);
+  if (!path) throw new Error(`Unknown node id ${JSON.stringify(nodeId)}.`);
+  if (path.node.type !== "instance") {
+    throw new Error("Only a component instance can be detached.");
+  }
+  if (nodeLockInfo(path.screen, nodeId).locked) {
+    throw new Error(`"${path.node.name || "Instance"}" is locked. Unlock it in Layers first.`);
+  }
+  const original = path.node;
+  const resolved = resolveNode(doc, original);
+  const detached = {
+    ...resolved,
+    id: original.id,
+    type: "frame",
+    name: original.name || resolved.name || "Detached",
+    rect: { x: original.rect.x, y: original.rect.y, w: original.rect.w, h: original.rect.h },
+    style: cloneDoc(resolved.style || {}),
+    children: Array.isArray(resolved.children) ? resolved.children : [],
+  };
+  if (original.locked === true) detached.locked = true;
+  else delete detached.locked;
+  if (original.visible === false) detached.visible = false;
+  else delete detached.visible;
+  if (original.type === "instance") {
+    delete detached.componentId;
+    delete detached.variantId;
+    delete detached.props;
+    delete detached.src;
+    delete detached.paintLayerId;
+  }
+  path.list[path.index] = detached;
+  return { op: "detach", id: detached.id, name: detached.name, screenId: path.screen.id };
 }
 
 /* --------------------------------------------------------------- layout */

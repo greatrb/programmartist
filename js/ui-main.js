@@ -9,6 +9,8 @@ import {
   JUSTIFY,
   SCREEN_DEVICES,
   createNode,
+  contrastForNode,
+  detachInstance,
   findNodePath,
   findComponent,
   findVariant,
@@ -21,12 +23,13 @@ import {
   uid,
 } from "./ui-model.js";
 import { normalizePage, setPageSize, sizingOf, SHARED_PAINT_PAGE_ID, assignPaintPage, createPaintPageForScreen, paintPageFor, resolvedPaintPageId } from "./page.js";
-import { buildComponentPreview, buildScreenBoard } from "./ui-preview.js";
+import { buildComponentPreview, buildScreenBoard, colorCss, tokenVars } from "./ui-preview.js";
 import { componentHasImage } from "./ui-paint-source.js";
-import { exportCss, exportHtml, exportSwiftUI, exportUiDocument } from "./ui-export.js";
+import { exportCss, exportDesignTokensData, exportHtml, exportSwiftUI, exportUiDocument } from "./ui-export.js";
 import { UiAgent, applyUiCommand, applyUiScript, normalizeUiScript } from "./ui-agent.js";
 import { snapNodeRect } from "./snap.js";
 import { saveBlob, fileName } from "./export.js";
+import { closeSheetFocus, openSheetFocus, trapSheetTab } from "./ui-focus.js";
 
 const $ = (id) => document.getElementById(id);
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -38,6 +41,109 @@ function escapeHtml(value) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+const MAX_LOCAL_IMAGE_INPUT = 12 * 1024 * 1024;
+const MAX_LOCAL_IMAGE_PIXELS = 40_000_000;
+const MAX_LOCAL_IMAGE_OUTPUT = 2 * 1024 * 1024;
+const MAX_LOCAL_IMAGE_EDGE = 1600;
+
+function localImageType(bytes) {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  return "";
+}
+
+function decodeLocalImage(blob) {
+  if (typeof createImageBitmap === "function") {
+    return createImageBitmap(blob).catch(() => decodeWithImageElement(blob));
+  }
+  return decodeWithImageElement(blob);
+}
+
+function decodeWithImageElement(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("That file is not an image this browser can decode."));
+    };
+    image.src = url;
+  });
+}
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("The browser could not encode that image."));
+    }, type, quality);
+  });
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("That image could not be read."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function prepareLocalImage(file) {
+  if (!file) throw new Error("Choose a PNG or JPEG image.");
+  if (file.size > MAX_LOCAL_IMAGE_INPUT) throw new Error("Choose an image under 12 MiB.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const type = localImageType(bytes);
+  if (!type) throw new Error("Only PNG and JPEG images can be imported.");
+  const source = await decodeLocalImage(new Blob([bytes], { type }));
+  const width = source.naturalWidth || source.width;
+  const height = source.naturalHeight || source.height;
+  if (!(width > 0) || !(height > 0)) throw new Error("That image has no readable dimensions.");
+  if (width * height > MAX_LOCAL_IMAGE_PIXELS) {
+    throw new Error("That image is over 40 megapixels. Resize it smaller and try again.");
+  }
+  const scale = Math.min(1, MAX_LOCAL_IMAGE_EDGE / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("This browser could not resize that image.");
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  if (type === "image/jpeg") {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  if (typeof source.close === "function") source.close();
+  const encoded =
+    type === "image/png"
+      ? await canvasToBlob(canvas, "image/png")
+      : await canvasToBlob(canvas, "image/jpeg", 0.86);
+  if (encoded.size > MAX_LOCAL_IMAGE_OUTPUT) {
+    throw new Error("The image is still over 2 MiB. Resize it smaller and try again.");
+  }
+  const dataUrl = await blobToDataUrl(encoded);
+  if (!dataUrl.startsWith(`data:${type};base64,`)) throw new Error("That image could not be embedded.");
+  return dataUrl;
 }
 
 const ICONS = {
@@ -71,8 +177,11 @@ const ADD_ITEMS = [
 
 const UI_EXPORT_ROWS = [
   { format: "html", group: "Code and screens", badge: "HTML", title: "HTML + CSS", note: "One file · token variables · UI and painted layers" },
+  { format: "prototype", group: "Code and screens", badge: "WEB", title: "Interactive HTML prototype", note: "One self-contained file · visible screens in board order · linked frames and buttons navigate · corner Back button" },
   { format: "swiftui", group: "Code and screens", badge: "SWIFT", title: "SwiftUI", note: "Tokens, components, screens and the painting, with previews" },
   { format: "pdf", group: "Code and screens", badge: "PDF", title: "Screens PDF", note: "One PDF · a page per visible screen, sized to the screen · painted layers under the vector UI" },
+  { format: "pngs", group: "Code and screens", badge: "PNG", title: "Screens PNGs", note: "One zip · a 2× PNG per visible screen, named after the screen · screen background, painted layers and UI together" },
+  { format: "tokens", group: "Code and screens", badge: "JSON", title: "Design tokens JSON", note: "DTCG 2025.10 subset · colour, space, radius, size and fonts · unsupported paths are skipped and reported" },
   { format: "bundle", group: "Code and screens", badge: "ZIP", title: "Page bundle", note: "One zip · index.html, styles.css, painted PNG, SwiftUI, .ui and README" },
   { format: "ui", group: "Document", badge: "UI", title: ".ui", note: "This page · screens, tokens and painting" },
 ];
@@ -101,8 +210,13 @@ export function initUiBuilder({
   let drag = null;
   let toastTimer = 0;
   let resizeQueued = false;
+  let findIndex = [];
+  let findIndexDoc = null;
+  const boardShells = new Map();
+  const boardNear = new Set();
+  let boardObserver = null;
   const libraryVariant = new Map();
-  const state = { codeTab: "html", codeScope: "page", aiTab: "agent", paintVisible: true };
+  const state = { codeTab: "html", codeScope: "page", aiTab: "agent", paintVisible: true, zoom: null };
 
   function setActiveScreen(id) {
     if (id && store.activeScreenId !== id) store.setActiveScreen(id);
@@ -188,6 +302,8 @@ export function initUiBuilder({
     if (!sheet.hasAttribute("tabindex")) sheet.tabIndex = -1;
     openSheetId = id;
     if (id === "sheet-ui-menu") renderMenu();
+    if (id === "sheet-find") renderFind();
+    if (id === "sheet-ui-contrast") renderContrastIssues();
     if (id === "sheet-ui-inspector") renderInspector();
     if (id === "sheet-ui-library") renderLibrary();
     if (id === "sheet-ui-tokens") renderTokens();
@@ -207,9 +323,9 @@ export function initUiBuilder({
     sheet.classList.add("open");
     sheet.setAttribute("aria-hidden", "false");
     scrim.hidden = false;
+    openSheetFocus(sheet, scrim);
     requestAnimationFrame(() => {
       scrim.classList.add("open");
-      if (sheet.classList.contains("open")) sheet.focus({ preventScroll: true });
     });
   }
 
@@ -222,6 +338,7 @@ export function initUiBuilder({
     }
     openSheetId = null;
     scrim.classList.remove("open");
+    closeSheetFocus();
     const restore = lastSheetFocus;
     lastSheetFocus = null;
     if (restore && document.contains(restore) && typeof restore.focus === "function" && !restore.disabled) {
@@ -242,6 +359,65 @@ export function initUiBuilder({
 
   /* -------------------------------------------------------------- render */
 
+  function boardPlaceholder(doc, screen, scale) {
+    const placeholder = document.createElement("div");
+    placeholder.className = "ui-screen ui-board-placeholder";
+    placeholder.style.cssText =
+      `${tokenVars(doc.tokens)}; width: ${screen.width}px; height: ${screen.height}px; ` +
+      `transform: scale(${scale}); background-color: ${colorCss(screen.background)};`;
+    placeholder.setAttribute("aria-hidden", "true");
+    return placeholder;
+  }
+
+  function unmountBoardShell(shell) {
+    if (!shell) return;
+    const info = boardShells.get(shell.dataset.screenId);
+    if (!info) return;
+    const current = shell.querySelector(".ui-screen");
+    if (current && current.classList.contains("ui-board-placeholder")) return;
+    const placeholder = boardPlaceholder(store.doc, info.screen, info.scale);
+    if (current) current.replaceWith(placeholder);
+    else shell.append(placeholder);
+    shell.dataset.mounted = "0";
+  }
+
+  function mountBoardShell(doc, screen, shell, scale, options) {
+    const built = buildScreenBoard(doc, screen, { ...options, scale });
+    const screenEl = built.querySelector(".ui-screen");
+    if (!screenEl) return;
+    const current = shell.querySelector(".ui-screen");
+    if (current) current.replaceWith(screenEl);
+    else shell.append(screenEl);
+    shell.dataset.mounted = "1";
+  }
+
+  function boardOptionsFor(doc, screen, selectedLocked, remoteSelections) {
+    return {
+      active: screen.id === store.activeScreenId,
+      selectedId: screen.id === store.activeScreenId ? selectedNodeId : null,
+      selectedLocked: screen.id === store.activeScreenId ? selectedLocked : false,
+      remoteSelections,
+      guides: drag && drag.screenId === screen.id ? drag.guides || [] : [],
+      paint: state.paintVisible !== false,
+    };
+  }
+
+  function ensureBoardShell(screen) {
+    let info = boardShells.get(screen.id);
+    if (info && info.shell && info.shell.isConnected) return info;
+    const shell = document.createElement("div");
+    shell.className = "ui-board";
+    shell.dataset.screenId = screen.id;
+    shell.dataset.mounted = "0";
+    const name = document.createElement("div");
+    name.className = "ui-board-name";
+    shell.append(name);
+    info = { shell, screen, scale: 1, name };
+    boardShells.set(screen.id, info);
+    if (boardObserver) boardObserver.observe(shell);
+    return info;
+  }
+
   function renderScreens() {
     if (root.hidden) return;
     const doc = store.doc;
@@ -258,25 +434,40 @@ export function initUiBuilder({
     const availW = Math.max(140, stage.clientWidth - 32);
     const availH = Math.max(140, stage.clientHeight - 64);
     const remoteSelections = sync ? sync.getRemoteSelections() : [];
-    boardEl.innerHTML = "";
+    const visibleScreens = doc.screens.filter((screen) => screen.visible !== false);
+    const visibleIds = new Set(visibleScreens.map((screen) => screen.id));
+    for (const [id, info] of [...boardShells.entries()]) {
+      if (visibleIds.has(id)) continue;
+      if (boardObserver) boardObserver.unobserve(info.shell);
+      info.shell.remove();
+      boardShells.delete(id);
+      boardNear.delete(id);
+    }
     let activeBoard = null;
-    for (const screen of doc.screens) {
-      if (screen.visible === false) continue;
-      const scale = clamp(Math.min(availH / screen.height, availW / screen.width, 1), 0.1, 1);
-      const board = buildScreenBoard(doc, screen, {
-        scale,
-        active: screen.id === store.activeScreenId,
-        selectedId: screen.id === store.activeScreenId ? selectedNodeId : null,
-        selectedLocked: screen.id === store.activeScreenId ? selectedLocked : false,
-        remoteSelections,
-        guides: drag && drag.screenId === screen.id ? drag.guides || [] : [],
-        paint: state.paintVisible !== false,
-      });
-      board.dataset.scale = String(scale);
-      boardEl.append(board);
-      if (screen.id === store.activeScreenId) activeBoard = board;
+    for (const screen of visibleScreens) {
+      const fitScale = clamp(Math.min(availH / screen.height, availW / screen.width, 1), 0.1, 1);
+      const scale = state.zoom == null ? fitScale : state.zoom;
+      const info = ensureBoardShell(screen);
+      const shell = info.shell;
+      const active = screen.id === store.activeScreenId;
+      info.screen = screen;
+      info.scale = scale;
+      shell.style.width = `${Math.round(screen.width * scale * 100) / 100}px`;
+      shell.style.height = `${Math.round(screen.height * scale * 100) / 100}px`;
+      shell.dataset.scale = String(scale);
+      shell.classList.toggle("is-active", active);
+      info.name.textContent = `${screen.name} · ${screen.width} × ${screen.height}`;
+      boardEl.append(shell);
+      if (active) activeBoard = shell;
+      const shouldMount = active || !boardObserver || boardNear.has(screen.id);
+      if (shouldMount) {
+        mountBoardShell(doc, screen, shell, scale, boardOptionsFor(doc, screen, selectedLocked, remoteSelections));
+      } else {
+        unmountBoardShell(shell);
+      }
     }
     syncChrome();
+    syncZoom();
     if (sync) {
       sync.setSelection(
         selectedNodeId
@@ -290,6 +481,48 @@ export function initUiBuilder({
     }
   }
 
+  function refreshActiveBoard() {
+    if (root.hidden) return;
+    const doc = store.doc;
+    const screen = screenById(doc, store.activeScreenId);
+    if (!screen || screen.visible === false) return;
+    const info = boardShells.get(screen.id);
+    if (!info) return;
+    const selectedLocked = selectedNodeId ? nodeLockInfo(screen, selectedNodeId).locked : false;
+    const remoteSelections = sync ? sync.getRemoteSelections() : [];
+    mountBoardShell(
+      doc,
+      screen,
+      info.shell,
+      info.scale,
+      boardOptionsFor(doc, screen, selectedLocked, remoteSelections),
+    );
+    syncChrome();
+  }
+
+  if (typeof IntersectionObserver === "function") {
+    boardObserver = new IntersectionObserver(
+      (entries) => {
+        let needsRender = false;
+        for (const entry of entries) {
+          const shell = entry.target;
+          const id = shell.dataset.screenId;
+          if (entry.isIntersecting) {
+            if (!boardNear.has(id)) {
+              boardNear.add(id);
+              needsRender = true;
+            }
+          } else {
+            boardNear.delete(id);
+            if (id !== store.activeScreenId) unmountBoardShell(shell);
+          }
+        }
+        if (needsRender) queueRender();
+      },
+      { root: stage, rootMargin: "100% 100%", threshold: 0 },
+    );
+  }
+
   function queueRender() {
     if (resizeQueued || root.hidden) return;
     resizeQueued = true;
@@ -300,6 +533,70 @@ export function initUiBuilder({
   }
 
   window.addEventListener("resize", queueRender);
+
+  /* ---------------------------------------------------------------- zoom */
+
+  const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+
+  function activeBoardScale() {
+    const board = boardEl.querySelector(".ui-board.is-active");
+    const scale = board ? Number(board.dataset.scale) : NaN;
+    return Number.isFinite(scale) && scale > 0 ? scale : null;
+  }
+
+  function syncZoom() {
+    const label = $("ui-zoom-label");
+    if (label) label.textContent = state.zoom == null ? "Fit" : `${Math.round(state.zoom * 100)}%`;
+    const current = state.zoom == null ? activeBoardScale() : state.zoom;
+    const canOut = current != null && ZOOM_STEPS.some((step) => step < current - 0.001);
+    const canIn = current != null && ZOOM_STEPS.some((step) => step > current + 0.001);
+    document.querySelectorAll("#builder-zoom [data-zoom]").forEach((button) => {
+      const mode = button.dataset.zoom;
+      if (mode === "fit") button.classList.toggle("is-on", state.zoom == null);
+      if (mode === "actual") button.classList.toggle("is-on", state.zoom === 1);
+      if (mode === "out") button.disabled = !canOut;
+      if (mode === "in") button.disabled = !canIn;
+    });
+  }
+
+  function centerActiveBoard() {
+    const board = boardEl.querySelector(".ui-board.is-active");
+    if (!board) return;
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    board.scrollIntoView({
+      inline: "center",
+      block: "center",
+      behavior: reduce ? "auto" : "smooth",
+    });
+  }
+
+  function setBoardZoom(next) {
+    state.zoom = next;
+    renderScreens();
+    centerActiveBoard();
+  }
+
+  document.querySelectorAll("#builder-zoom [data-zoom]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const mode = button.dataset.zoom;
+      if (mode === "fit") {
+        setBoardZoom(null);
+        return;
+      }
+      if (mode === "actual") {
+        setBoardZoom(1);
+        return;
+      }
+      const current = state.zoom == null ? activeBoardScale() : state.zoom;
+      if (current == null) return;
+      const step =
+        mode === "in"
+          ? ZOOM_STEPS.find((value) => value > current + 0.001)
+          : [...ZOOM_STEPS].reverse().find((value) => value < current - 0.001);
+      if (step == null) return;
+      setBoardZoom(step);
+    });
+  });
 
   /* ------------------------------------------------------------- chrome */
 
@@ -594,6 +891,29 @@ export function initUiBuilder({
     }
   }
 
+  function detachSelected() {
+    if (!selectedNodeId) return false;
+    const lock = currentSelectionLock();
+    if (lock.path && lock.path.node.type !== "instance") {
+      toast("Select a component instance to detach.");
+      return false;
+    }
+    if (lock.path && lock.locked) {
+      toast(`"${lock.path.node.name || "Instance"}" is locked. Unlock it in Layers first.`);
+      return false;
+    }
+    try {
+      store.change((draft) => detachInstance(draft, selectedNodeId), { detach: true });
+      renderScreens();
+      if (openSheetId === "sheet-ui-inspector") renderInspector();
+      toast("Detached — now an editable frame. Undo puts the instance back.");
+      return true;
+    } catch (error) {
+      toast(error.message);
+      return false;
+    }
+  }
+
   function deleteSelected() {
     if (!selectedNodeId) return;
     const lock = currentSelectionLock();
@@ -641,6 +961,8 @@ export function initUiBuilder({
   /* ----------------------------------------------------------- top bar */
 
   $("ui-btn-menu").addEventListener("click", () => openSheet("sheet-ui-menu"));
+  $("ui-btn-find").addEventListener("click", () => openSheet("sheet-find"));
+  $("ui-find-input").addEventListener("input", renderFindResults);
   $("ui-btn-export").addEventListener("click", () => openSheet("sheet-ui-export"));
   $("ui-btn-undo").addEventListener("click", () => {
     if (!store.undo()) toast("Nothing to undo.");
@@ -772,6 +1094,17 @@ export function initUiBuilder({
         closeSheet();
         renderScreens();
       });
+      const dup = document.createElement("button");
+      dup.type = "button";
+      dup.className = "ui-tree-del ui-tree-dupe";
+      dup.setAttribute("aria-label", `Duplicate ${screen.name}`);
+      dup.title = "Duplicate";
+      dup.innerHTML =
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>';
+      dup.addEventListener("click", (event) => {
+        event.stopPropagation();
+        duplicateScreen(screen.id);
+      });
       const del = document.createElement("button");
       del.type = "button";
       del.className = "ui-tree-del";
@@ -781,7 +1114,7 @@ export function initUiBuilder({
         event.stopPropagation();
         deleteScreen(screen.id);
       });
-      row.append(pick, del);
+      row.append(pick, dup, del);
       screenList.append(row);
     }
 
@@ -811,6 +1144,55 @@ export function initUiBuilder({
       });
       tree.append(row);
     }
+  }
+
+  function cloneScreenNode(node, sourceScreenId, idMap) {
+    const copy = JSON.parse(JSON.stringify(node));
+    const nextId = uid(copy.type || "node");
+    idMap.set(copy.id, nextId);
+    copy.id = nextId;
+    if (copy.linkScreenId === sourceScreenId) delete copy.linkScreenId;
+    if (Array.isArray(copy.children)) {
+      copy.children = copy.children.map((child) => cloneScreenNode(child, sourceScreenId, idMap));
+    }
+    return copy;
+  }
+
+  function duplicateScreen(id) {
+    const source = store.doc.screens.find((item) => item.id === id);
+    if (!source) return;
+    if (source.locked === true) {
+      toast(`Screen "${source.name}" is locked. Unlock it in Layers first.`);
+      return;
+    }
+    let created = null;
+    try {
+      created = store.change((draft) => {
+        const origin = draft.screens.find((item) => item.id === id);
+        if (!origin) return null;
+        const copy = JSON.parse(JSON.stringify(origin));
+        let nextId = uid("screen");
+        while (draft.screens.some((screen) => screen.id === nextId)) nextId = uid("screen");
+        copy.id = nextId;
+        copy.name = `${origin.name || "Screen"} copy`.slice(0, 80);
+        copy.nodes = (copy.nodes || []).map((node) => cloneScreenNode(node, origin.id, new Map()));
+        const index = draft.screens.findIndex((screen) => screen.id === id);
+        draft.screens.splice(index + 1, 0, copy);
+        return copy;
+      }, { screen: true });
+    } catch (error) {
+      toast(error.message || "That screen could not be duplicated.");
+      return;
+    }
+    if (!created) return;
+    if (created.visible !== false) {
+      selectedNodeId = null;
+      setActiveScreen(created.id);
+      scrollToActive = true;
+    }
+    renderMenu();
+    renderScreens();
+    toast(`Duplicated as “${created.name}” — it shares the same painting.`);
   }
 
   function deleteScreen(id) {
@@ -845,7 +1227,7 @@ export function initUiBuilder({
       const text = await file.text();
       const doc = normalizePage(JSON.parse(text), { repair: false });
       if (typeof onOpenDocument === "function") {
-        onOpenDocument(doc);
+        if (onOpenDocument(doc) === false) return;
       } else {
         store.setDocument(doc, { record: true });
       }
@@ -872,6 +1254,7 @@ export function initUiBuilder({
   }
   $("ui-btn-save-doc").addEventListener("click", saveUiFile);
   $("ui-btn-menu-tokens").addEventListener("click", () => openSheet("sheet-ui-tokens"));
+  $("ui-btn-menu-contrast").addEventListener("click", () => openSheet("sheet-ui-contrast"));
   $("ui-btn-menu-code").addEventListener("click", () => openSheet("sheet-ui-code"));
 
   $("ui-paint-page-select").addEventListener("change", (event) => {
@@ -945,6 +1328,109 @@ export function initUiBuilder({
     closeSheet();
     if (typeof onPresent === "function") onPresent();
   });
+
+  /* ---------------------------------------------------------------- find */
+
+  function buildFindIndex() {
+    if (findIndexDoc === store.doc) return;
+    findIndexDoc = store.doc;
+    findIndex = [];
+    for (const screen of store.doc.screens || []) {
+      if (screen.visible === false) continue;
+      findIndex.push({
+        kind: "screen",
+        id: screen.id,
+        screenId: screen.id,
+        name: screen.name || "Screen",
+        type: "Screen",
+        path: "",
+        locked: screen.locked === true,
+      });
+      const visit = (nodes, ancestors, ancestorLocked) => {
+        for (const node of nodes || []) {
+          if (node.visible === false) continue;
+          const locked = ancestorLocked || node.locked === true;
+          findIndex.push({
+            kind: "node",
+            id: node.id,
+            screenId: screen.id,
+            name: node.name || "Layer",
+            type: node.type[0].toUpperCase() + node.type.slice(1),
+            path: [screen.name || "Screen", ...ancestors].join(" › "),
+            locked,
+          });
+          if (Array.isArray(node.children)) visit(node.children, [...ancestors, node.name || "Layer"], locked);
+        }
+      };
+      visit(screen.nodes, [], screen.locked === true);
+    }
+  }
+
+  function renderFind() {
+    buildFindIndex();
+    renderFindResults();
+  }
+
+  function renderFindResults() {
+    const input = $("ui-find-input");
+    const list = $("ui-find-results");
+    const count = $("ui-find-count");
+    if (!input || !list || !count) return;
+    const query = input.value.trim().toLowerCase();
+    if (!query) {
+      list.innerHTML = "";
+      count.textContent = "Type a name to find screens and layers.";
+      return;
+    }
+    const matches = findIndex.filter(
+      (entry) => entry.name.toLowerCase().includes(query) || entry.type.toLowerCase().includes(query),
+    );
+    count.textContent = matches.length
+      ? `${matches.length} match${matches.length === 1 ? "" : "es"}.`
+      : "No matches.";
+    list.innerHTML = "";
+    if (!matches.length) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = "No matches.";
+      list.append(empty);
+      return;
+    }
+    let lastGroup = null;
+    for (const entry of matches) {
+      const screen = (store.doc.screens || []).find((item) => item.id === entry.screenId);
+      const screenName = screen ? screen.name || "Screen" : "Screen";
+      if (screenName !== lastGroup) {
+        lastGroup = screenName;
+        const group = document.createElement("div");
+        group.className = "ui-find-group";
+        group.textContent = screenName;
+        list.append(group);
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "ui-tree-row ui-tree-pick ui-find-row";
+      button.innerHTML =
+        `<span class="ui-tree-name">${escapeHtml(entry.name)}</span>` +
+        `<span class="ui-tree-kind">${escapeHtml(entry.type)}${entry.path ? ` · ${escapeHtml(entry.path)}` : ""}${entry.locked ? " · Locked" : ""}</span>`;
+      button.addEventListener("click", () => {
+        if (entry.kind === "screen") {
+          selectedNodeId = null;
+          setActiveScreen(entry.screenId);
+          scrollToActive = true;
+          closeSheet();
+          renderScreens();
+        } else {
+          selectedNodeId = entry.id;
+          setActiveScreen(entry.screenId);
+          closeSheet();
+          renderScreens();
+          openSheet("sheet-ui-inspector");
+        }
+      });
+      list.append(button);
+    }
+  }
 
   /* --------------------------------------------------------- inspector */
 
@@ -1087,6 +1573,166 @@ export function initUiBuilder({
     return [...keys];
   }
 
+  function paintContrastReadout(box, info) {
+    box.innerHTML = "";
+    box.dataset.ratio = info.ratio.toFixed(2);
+    box.dataset.foreground = info.foreground;
+    box.dataset.background = info.background;
+    const ratio = document.createElement("div");
+    ratio.className = "contrast-ratio";
+    ratio.textContent = `${info.ratio.toFixed(2)}:1`;
+    const checks = document.createElement("div");
+    checks.className = "contrast-checks";
+    const labels = [
+      ["AA", "Normal", info.aaNormal, 4.5],
+      ["AA", "Large", info.aaLarge, 3],
+      ["AAA", "Normal", info.aaaNormal, 7],
+      ["AAA", "Large", info.aaaLarge, 4.5],
+    ];
+    for (const [level, size, pass, threshold] of labels) {
+      const chip = document.createElement("span");
+      chip.className = `contrast-check ${pass ? "is-pass" : "is-fail"}`;
+      chip.dataset.level = level.toLowerCase();
+      chip.dataset.size = size.toLowerCase();
+      chip.dataset.pass = String(pass);
+      chip.title = `${level} ${size.toLowerCase()} text needs ${threshold}:1`;
+      chip.textContent = `${level} ${size} · ${pass ? "Pass" : "Fail"}`;
+      checks.append(chip);
+    }
+    box.append(ratio, checks);
+  }
+
+  function updateContrastReadout() {
+    const box = $("ui-contrast");
+    if (!box || !selectedNodeId) return;
+    const info = contrastForNode(store.doc, store.activeScreenId, selectedNodeId);
+    if (info) paintContrastReadout(box, info);
+  }
+
+  function appendContrastReadout(body, nodeId) {
+    const contrast = contrastForNode(store.doc, store.activeScreenId, nodeId);
+    if (!contrast) return;
+    const contrastHead = document.createElement("div");
+    contrastHead.className = "ui-section-label";
+    contrastHead.textContent = "Contrast";
+    const contrastBox = document.createElement("div");
+    contrastBox.id = "ui-contrast";
+    contrastBox.className = "contrast-readout";
+    paintContrastReadout(contrastBox, contrast);
+    body.append(contrastHead, contrastBox);
+  }
+
+  function failsAA(node, info, tokens) {
+    const style = node.style || {};
+    const fontSize = resolveNumber(tokens, style.fontSize, 16);
+    let weight = node.type === "button" ? 600 : 400;
+    if (style.fontWeight === "bold") weight = 700;
+    else if (style.fontWeight === "normal") weight = 400;
+    else if (style.fontWeight != null) weight = resolveNumber(tokens, style.fontWeight, weight);
+    const large = fontSize >= 24 || (fontSize >= 18.66 && weight >= 700);
+    return large ? !info.aaLarge : !info.aaNormal;
+  }
+
+  function contrastIssuesForDoc() {
+    const doc = store.doc;
+    const groups = [];
+    for (const screen of doc.screens || []) {
+      if (screen.visible === false) continue;
+      const rows = [];
+      const visit = (nodes) => {
+        for (const node of nodes || []) {
+          if (node.visible === false) continue;
+          if (node.type === "text" || node.type === "button") {
+            const info = contrastForNode(doc, screen.id, node.id);
+            if (info && failsAA(node, info, doc.tokens || {})) rows.push({ node, info });
+          }
+          if (Array.isArray(node.children)) visit(node.children);
+        }
+      };
+      visit(screen.nodes);
+      if (rows.length) groups.push({ screen, rows });
+    }
+    return groups;
+  }
+
+  function renderContrastIssues() {
+    const list = $("ui-contrast-list");
+    const count = $("ui-contrast-count");
+    if (!list || !count) return;
+    const groups = contrastIssuesForDoc();
+    const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
+    count.textContent = `${total} failing node${total === 1 ? "" : "s"}`;
+    list.innerHTML = "";
+    if (!total) {
+      const empty = document.createElement("div");
+      empty.className = "contrast-issues-empty";
+      const seal = document.createElement("span");
+      seal.className = "seal";
+      seal.setAttribute("aria-hidden", "true");
+      seal.textContent = "P";
+      const text = document.createElement("p");
+      text.textContent = "No contrast issues";
+      empty.append(seal, text);
+      list.append(empty);
+      return;
+    }
+    for (const group of groups) {
+      const section = document.createElement("section");
+      section.className = "contrast-issue-group";
+      const heading = document.createElement("h3");
+      heading.className = "contrast-issue-screen";
+      heading.textContent = group.screen.name || "Screen";
+      section.append(heading);
+      for (const entry of group.rows) {
+        const { node, info } = entry;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "contrast-issue-row";
+        row.dataset.nodeId = node.id;
+        row.dataset.screenId = group.screen.id;
+        row.dataset.ratio = info.ratio.toFixed(2);
+        const swatches = document.createElement("span");
+        swatches.className = "contrast-swatches";
+        swatches.setAttribute("aria-hidden", "true");
+        const foreground = document.createElement("span");
+        foreground.className = "contrast-swatch";
+        foreground.style.background = info.foreground;
+        foreground.title = `Foreground ${info.foreground}`;
+        const background = document.createElement("span");
+        background.className = "contrast-swatch";
+        background.style.background = info.background;
+        background.title = `Background ${info.background}`;
+        swatches.append(foreground, background);
+        const main = document.createElement("span");
+        main.className = "contrast-issue-main";
+        const name = document.createElement("span");
+        name.className = "contrast-issue-name";
+        name.textContent = node.name || node.type;
+        const type = document.createElement("span");
+        type.className = "contrast-issue-type";
+        type.textContent = node.type;
+        main.append(name, type);
+        const ratio = document.createElement("span");
+        ratio.className = "contrast-issue-ratio";
+        ratio.textContent = `${info.ratio.toFixed(1)}:1`;
+        const badge = document.createElement("span");
+        badge.className = "contrast-issue-badge";
+        badge.textContent = "Fails AA";
+        row.append(swatches, main, ratio, badge);
+        row.addEventListener("click", () => {
+          selectedNodeId = node.id;
+          if (store.activeScreenId !== group.screen.id) setActiveScreen(group.screen.id);
+          scrollToActive = true;
+          closeSheet();
+          renderScreens();
+          openSheet("sheet-ui-inspector");
+        });
+        section.append(row);
+      }
+      list.append(section);
+    }
+  }
+
   function renderInspector() {
     const body = $("ui-inspector-body");
     if (!body) return;
@@ -1111,6 +1757,7 @@ export function initUiBuilder({
       lockedNote.className = "hint";
       lockedNote.textContent = `"${node.name || node.type}" is locked. Unlock it in Layers to edit it.`;
       body.append(lockedNote);
+      appendContrastReadout(body, nodeId);
       return;
     }
     const tokens = store.doc.tokens;
@@ -1278,6 +1925,130 @@ export function initUiBuilder({
         );
       }
 
+      if (targetNode.type === "image") {
+        const altField = document.createElement("div");
+        altField.className = "field";
+        const altLabel = document.createElement("span");
+        altLabel.className = "field-label";
+        altLabel.textContent = "Image description";
+        const altInput = document.createElement("input");
+        altInput.type = "text";
+        altInput.className = "text-input";
+        altInput.id = "ui-alt-text";
+        altInput.maxLength = 250;
+        altInput.value = typeof targetNode.altText === "string" ? targetNode.altText : "";
+        altInput.placeholder = typeof targetNode.altText === "string" ? "Decorative image" : "Not set";
+        altInput.autocomplete = "off";
+        altInput.spellcheck = false;
+        altInput.addEventListener("change", () => {
+          const next = altInput.value.trim().slice(0, 250);
+          store.change((draft) => {
+            const found = findNodePath(draft, nodeId);
+            if (!found || found.node.type !== "image") return;
+            if (next) found.node.altText = next;
+            else if (found.node.altText === "") found.node.altText = "";
+            else delete found.node.altText;
+          }, { field: true });
+          renderInspector();
+          renderScreens();
+        });
+        const decorative = document.createElement("label");
+        decorative.className = "field row-field";
+        const decorativeLabel = document.createElement("span");
+        decorativeLabel.className = "field-label";
+        decorativeLabel.textContent = "Decorative image";
+        const decorativeToggle = document.createElement("input");
+        decorativeToggle.type = "checkbox";
+        decorativeToggle.id = "ui-alt-decorative";
+        decorativeToggle.checked = targetNode.altText === "";
+        decorativeToggle.addEventListener("change", () => {
+          store.change((draft) => {
+            const found = findNodePath(draft, nodeId);
+            if (!found || found.node.type !== "image") return;
+            if (decorativeToggle.checked) found.node.altText = "";
+            else delete found.node.altText;
+          }, { field: true });
+          renderInspector();
+          renderScreens();
+        });
+        decorative.append(decorativeLabel, decorativeToggle);
+        altField.append(altLabel, altInput);
+        body.append(altField, decorative);
+      }
+
+      if (targetNode.type === "image") {
+        const chooseField = document.createElement("div");
+        chooseField.className = "field";
+        const chooseLabel = document.createElement("span");
+        chooseLabel.className = "field-label";
+        chooseLabel.textContent = "Local image";
+        const choose = document.createElement("button");
+        choose.type = "button";
+        choose.className = "btn wide";
+        choose.id = "ui-import-image";
+        choose.textContent = "Choose file…";
+        choose.disabled = sourceLocked;
+        const fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.id = "ui-import-image-file";
+        fileInput.accept = "image/png,image/jpeg,.png,.jpg,.jpeg";
+        fileInput.hidden = true;
+        const chooseNote = document.createElement("p");
+        chooseNote.className = "hint tight";
+        chooseNote.id = "ui-import-image-note";
+        chooseNote.textContent = "PNG or JPEG, up to 12 MiB. It is resized to 1600 px and embedded in the page; nothing is uploaded.";
+        choose.addEventListener("click", () => {
+          if (sourceLocked || choose.disabled) return;
+          fileInput.click();
+        });
+        fileInput.addEventListener("change", async () => {
+          const file = fileInput.files && fileInput.files[0];
+          fileInput.value = "";
+          if (!file) return;
+          choose.disabled = true;
+          choose.textContent = "Embedding…";
+          chooseNote.textContent = "Preparing the image on this device…";
+          const screenId = store.activeScreenId;
+          const startingDoc = store.doc;
+          try {
+            const dataUrl = await prepareLocalImage(file);
+            if (selectedNodeId !== nodeId || store.activeScreenId !== screenId || store.doc !== startingDoc) {
+              toast("Image import skipped — the selection or page changed.");
+              return;
+            }
+            const current = findNodePath(store.doc, nodeId, screenId);
+            if (!current || current.node.type !== "image" || nodeLockInfo(current.screen, nodeId).locked) {
+              toast("Image import skipped — the image is locked or gone.");
+              return;
+            }
+            const activePaint = paintPageFor(store.doc, screenId);
+            const layer = current.node.paintLayerId
+              ? (activePaint.layers || []).find((item) => item.id === current.node.paintLayerId)
+              : null;
+            if (layer && layer.locked === true) {
+              toast("Image import skipped — the paint layer is locked.");
+              return;
+            }
+            store.change((draft) => {
+              const found = findNodePath(draft, nodeId, screenId);
+              if (!found || found.node.type !== "image") return;
+              found.node.src = dataUrl;
+              delete found.node.paintLayerId;
+            }, { field: true });
+            renderInspector();
+            renderScreens();
+            toast("Image embedded in the page.");
+          } catch (error) {
+            chooseNote.textContent = error.message || "That image could not be imported.";
+          } finally {
+            choose.disabled = false;
+            choose.textContent = "Choose file…";
+          }
+        });
+        chooseField.append(chooseLabel, choose, fileInput, chooseNote);
+        body.append(chooseField);
+      }
+
       const note = document.createElement("p");
       note.className = "hint tight";
       note.textContent = sourceLocked
@@ -1332,6 +2103,39 @@ export function initUiBuilder({
           }),
         ),
       );
+    }
+
+    if (node.type === "frame" || node.type === "button") {
+      const currentLink = typeof node.linkScreenId === "string" ? node.linkScreenId : "";
+      const linkOptions = [{ value: "", label: "No link" }];
+      for (const screen of store.doc.screens || []) {
+        if (screen.id === path.screen.id) continue;
+        linkOptions.push({
+          value: screen.id,
+          label: `${screen.name || "Screen"}${screen.visible === false ? " (hidden)" : ""}`,
+        });
+      }
+      if (currentLink && !linkOptions.some((option) => option.value === currentLink)) {
+        const target = (store.doc.screens || []).find((screen) => screen.id === currentLink);
+        linkOptions.push({
+          value: currentLink,
+          label: target ? `${target.name || "Screen"} (this screen)` : "Missing screen (ignored)",
+        });
+      }
+      const linkSelect = makeSelect(linkOptions, currentLink, (value) => {
+        const next = value || "";
+        const current = findNodePath(store.doc, nodeId);
+        if (!current) return;
+        if ((current.node.linkScreenId || "") === next) return;
+        store.change((draft) => {
+          const found = findNodePath(draft, nodeId);
+          if (!found) return;
+          if (next) found.node.linkScreenId = next;
+          else delete found.node.linkScreenId;
+        }, { link: true });
+      });
+      linkSelect.id = "ui-link-select";
+      body.append(labeled("Link", linkSelect));
     }
 
     if (node.type === "image") {
@@ -1456,6 +2260,10 @@ export function initUiBuilder({
       ),
     );
     body.append(lookGrid);
+
+    if (node.type === "text" || node.type === "button") {
+      appendContrastReadout(body, nodeId);
+    }
 
     if (node.type !== "text" && node.type !== "button" && node.type !== "image") {
       const borderGrid = document.createElement("div");
@@ -1695,6 +2503,18 @@ export function initUiBuilder({
         }
       });
       actions.append(makeBtn);
+    }
+
+    if (node.type === "instance") {
+      const detachBtn = document.createElement("button");
+      detachBtn.type = "button";
+      detachBtn.className = "btn ghost";
+      detachBtn.id = "ui-inspector-detach";
+      detachBtn.textContent = "Detach";
+      detachBtn.addEventListener("click", () => {
+        detachSelected();
+      });
+      actions.append(detachBtn);
     }
 
     const dupeBtn = document.createElement("button");
@@ -1938,17 +2758,25 @@ export function initUiBuilder({
 
   async function runExport(format, button) {
     button.disabled = true;
-    const label = format === "ui" ? ".ui" : format === "bundle" ? "page bundle" : format.toUpperCase();
+    const label = format === "ui" ? ".ui" : format === "bundle" ? "page bundle" : format === "pngs" ? "screen PNGs" : format === "tokens" ? "design tokens JSON" : format === "prototype" ? "interactive HTML prototype" : format.toUpperCase();
     toast(`Preparing ${label}…`);
     try {
       const result = await exportUiDocument(store.doc, format, {
         screenId: store.activeScreenId,
         uiOnly: state.codeScope === "ui",
       });
-      const name = fileName(store.doc, result.extension);
+      const name =
+        format === "tokens"
+          ? `${String(store.doc.name || "untitled").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "untitled"}.tokens.json`
+          : fileName(store.doc, result.extension);
       await saveBlob(result.blob, name);
       closeSheet();
-      toast(`Saved ${name}`);
+      if (format === "tokens") {
+        const report = exportDesignTokensData(store.doc);
+        toast(report.skipped.length ? `Saved ${name} — skipped ${report.skipped.join(", ")}` : `Saved ${name}`);
+      } else {
+        toast(`Saved ${name}`);
+      }
     } catch (error) {
       toast(error.message || "That export failed.");
     } finally {
@@ -2110,12 +2938,21 @@ export function initUiBuilder({
   // The page is saved once, by the studio's autosave, whichever mode changed it.
   store.on((event) => {
     if (event && event.hint && event.hint.live) {
-      // A drag or live typing: repaint only, the save waits for the commit.
-      if (!root.hidden) renderScreens();
+      // A drag or live typing: refresh the active board only, the save waits
+      // for the commit and other mounted boards wait for the next commit too.
+      if (!root.hidden) refreshActiveBoard();
+      if (openSheetId === "sheet-ui-inspector") updateContrastReadout();
+      if (openSheetId === "sheet-ui-contrast") renderContrastIssues();
       return;
     }
     if (!root.hidden) renderScreens();
     if (openSheetId === "sheet-ui-menu") renderMenu();
+    if (openSheetId === "sheet-find") {
+      findIndexDoc = null;
+      renderFind();
+    }
+    if (openSheetId === "sheet-ui-inspector") updateContrastReadout();
+    if (openSheetId === "sheet-ui-contrast") renderContrastIssues();
   });
 
   /* ---------------------------------------------------------- keyboard */
@@ -2124,6 +2961,23 @@ export function initUiBuilder({
     if (document.body.dataset.mode !== "builder") return;
     if (document.body.classList.contains("presentation-open")) return;
     if (document.body.classList.contains("start-open")) return;
+    if (openSheetId) {
+      const sheet = $(openSheetId);
+      if (event.key === "Tab") {
+        trapSheetTab(event, sheet);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeSheet();
+        return;
+      }
+      if (event.key === "Backspace" || event.key === "Delete") {
+        if (!/input|textarea|select/i.test(document.activeElement ? document.activeElement.tagName : "")) {
+          return;
+        }
+      }
+    }
     const active = document.activeElement;
     const tag = active ? active.tagName : "";
     if (/input|textarea|select/i.test(tag) || (active && active.isContentEditable)) return;
@@ -2178,6 +3032,9 @@ export function initUiBuilder({
   return {
     store,
     agent,
+    openFind() {
+      openSheet("sheet-find");
+    },
     show() {
       root.hidden = false;
       renderScreens();

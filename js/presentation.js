@@ -8,6 +8,7 @@
 import { ensureImages, renderDocument } from "./renderer.js";
 import { drawUiPageOnCanvas } from "./ui-underlay.js";
 import { paintDocFor } from "./page.js";
+import { layoutScreen } from "./ui-model.js";
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
@@ -104,6 +105,57 @@ export function initPresentation({ store }) {
     }
   }
 
+  function linkTargetAt(screen, paintDoc, clientX, clientY) {
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    const canvasX = ((clientX - rect.left) / rect.width) * paintDoc.canvas.width;
+    const canvasY = ((clientY - rect.top) / rect.height) * paintDoc.canvas.height;
+    const screenScale = Math.min(paintDoc.canvas.width / screen.width, paintDoc.canvas.height / screen.height);
+    if (!(screenScale > 0)) return null;
+    const ox = (paintDoc.canvas.width - screen.width * screenScale) / 2;
+    const oy = (paintDoc.canvas.height - screen.height * screenScale) / 2;
+    const sx = (canvasX - ox) / screenScale;
+    const sy = (canvasY - oy) / screenScale;
+    if (sx < 0 || sy < 0 || sx > screen.width || sy > screen.height) return null;
+    const layout = layoutScreen(paintDoc, screen);
+    const visit = (nodes) => {
+      if (!Array.isArray(nodes)) return null;
+      for (let i = nodes.length - 1; i >= 0; i -= 1) {
+        const node = nodes[i];
+        if (!node || node.visible === false) continue;
+        if (Array.isArray(node.children)) {
+          const child = visit(node.children);
+          if (child) return child;
+        }
+        if (node.type !== "frame" && node.type !== "button") continue;
+        if (!node.linkScreenId) continue;
+        const box = layout.get(node.id);
+        if (!box) continue;
+        if (sx >= box.x && sx <= box.x + box.w && sy >= box.y && sy <= box.y + box.h) return node;
+      }
+      return null;
+    };
+    return visit(screen.nodes || []);
+  }
+
+  function followLinkAt(clientX, clientY) {
+    const screens = currentScreens();
+    const screen = screens[index];
+    if (!screen) return false;
+    const paintDoc = paintDocFor(store.doc, screen.id);
+    const linked = linkTargetAt(screen, paintDoc, clientX, clientY);
+    if (!linked) return false;
+    const targetIndex = screens.findIndex((item) => item.id === linked.linkScreenId && item.visible !== false);
+    if (targetIndex < 0) return false;
+    if (targetIndex !== index) {
+      index = targetIndex;
+      render();
+    }
+    return true;
+  }
+
   function step(delta) {
     if (!shown) return false;
     const screens = currentScreens();
@@ -179,6 +231,10 @@ export function initPresentation({ store }) {
     const dy = event.clientY - swipe.y;
     swipe = null;
     if (!shown) return;
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+      followLinkAt(event.clientX, event.clientY);
+      return;
+    }
     if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
       step(dx < 0 ? 1 : -1);
     }

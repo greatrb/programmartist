@@ -26,6 +26,7 @@ skipped and reported; the others still apply.
 | `component` | `nodeId`, `name?`, `description?`, `id?` | Moves the node into a new component template (default variant) and replaces it with an instance keeping its id and rect. |
 | `variant` | `componentId`, `name?`, `from?`, `style?`, `textStyle?`, `props?`, `id?` | Adds a variant cloned from `from` (or the first variant) with patches applied. |
 | `insert` | `componentId`, `variantId?`, `props?`, `rect?`, `screenId?`, `parentId?`, `name?`, `id?` | Adds an instance of a component variant. |
+| `detach` | `id` | Replaces a component instance with a resolved `frame` at the same position and size, its children, text and styles baked in; the component and its variants stay unchanged. A locked instance is refused. |
 
 Node types are `frame`, `stack`, `text`, `button`, `rect`, `image`, `instance`.
 `type` is also accepted as an alias for `op` when no `op` is given; `add` is an
@@ -63,6 +64,7 @@ window.uiAgent
   .component({ nodeId, name?, description?, id? })
   .variant({ componentId, name?, from?, style?, textStyle?, props? })
   .insert({ componentId, variantId?, props?, rect?, screenId?, parentId? })
+  .detach(id)
   .undo() .redo()
   .document() → the .ui JSON
   .load(documentJson)

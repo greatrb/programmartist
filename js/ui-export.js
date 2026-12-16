@@ -1,10 +1,11 @@
 // Screens — leaving the app.
 //
-// Five formats, one document:
+// Six formats, one document:
 //   HTML/CSS     a self-contained page: token variables, one section per screen
 //   SwiftUI      a Swift file: token constants, a view per component variant, a
 //                view per screen, and a preview
 //   PDF          one PDF with a page per visible screen, sized to the screen
+//   Screens PNGs one zip with a 2× PNG per visible screen, named after it
 //   .ui          the document itself, reopenable and editable
 //   Page bundle  one zip: index.html, styles.css, painted-layers.png, SwiftUI,
 //                the .ui page JSON and a README
@@ -18,15 +19,17 @@ import {
   findComponent,
   findVariant,
   isTokenRef,
+  parseColorValue,
   resolveNode,
   resolveNumber,
   resolveValue,
 } from "./ui-model.js";
 import { colorCss, dimCss, tokenVars, visualCss } from "./ui-preview.js";
 import { paintSourceBase64, paintSourceDataUrl } from "./ui-paint-source.js";
-import { paintLayersBase64 } from "./ui-compose.js";
+import { paintLayersBase64, renderScreenPNGCanvas } from "./ui-compose.js";
 import { exportScreensPDF } from "./export.js";
 import { createZip } from "./zip.js";
+import { ensureImages } from "./renderer.js";
 import { paintDocFor, resolvedPaintPageId, SHARED_PAINT_PAGE_ID } from "./page.js";
 
 const round = (value) => Math.round(value * 100) / 100;
@@ -44,6 +47,12 @@ function escapeHtml(value) {
 
 function escapeAttr(value) {
   return escapeHtml(value).replace(/'/g, "&#39;");
+}
+
+function htmlAlt(node) {
+  if (typeof node.altText !== "string") return ' alt=""';
+  if (!node.altText) return ' alt="" aria-hidden="true"';
+  return ` alt="${escapeAttr(node.altText)}"`;
 }
 
 function slug(value) {
@@ -114,20 +123,30 @@ function htmlNode(doc, node, context) {
   if (node.visible === false) return "";
   const style = escapeAttr(htmlNodeStyle(node, context));
   const cls = `n n-${node.type}`;
+  const linkAttr =
+    context.prototype === true && node.linkScreenId
+      ? ` data-link-screen-id="${escapeAttr(node.linkScreenId)}"`
+      : "";
   if (node.type === "image") {
     const paintSrc = node.paintLayerId
       ? paintSourceDataUrl(doc, node, node.rect.w, node.rect.h, { pixelRatio: 2 })
       : null;
     if (paintSrc) {
-      return `<img class="${cls} n-paint-image" style="${style}" src="${escapeAttr(paintSrc)}" alt="">`;
+      return `<img class="${cls} n-paint-image" style="${style}" src="${escapeAttr(paintSrc)}"${htmlAlt(node)}>`;
     }
     if (node.src) {
-      return `<img class="${cls}" style="${style}" src="${escapeAttr(node.src)}" alt="">`;
+      return `<img class="${cls}" style="${style}" src="${escapeAttr(node.src)}"${htmlAlt(node)}>`;
+    }
+    if (typeof node.altText === "string" && node.altText) {
+      return `<div class="${cls} n-image-empty" style="${style}" role="img" aria-label="${escapeAttr(node.altText)}"></div>`;
+    }
+    if (node.altText === "") {
+      return `<div class="${cls} n-image-empty" style="${style}" aria-hidden="true"></div>`;
     }
     return `<div class="${cls} n-image-empty" style="${style}"></div>`;
   }
   if (node.type === "button") {
-    return `<button type="button" class="${cls}" style="${style}">${escapeHtml(node.text)}</button>`;
+    return `<button type="button" class="${cls}"${linkAttr} style="${style}">${escapeHtml(node.text)}</button>`;
   }
   if (node.type === "text") {
     return `<div class="${cls}" style="${style}">${escapeHtml(node.text)}</div>`;
@@ -136,9 +155,10 @@ function htmlNode(doc, node, context) {
     inStack: node.type === "stack",
     parentAlign: node.style ? node.style.align : "start",
     parentRow: node.style ? node.style.direction === "row" : false,
+    prototype: context.prototype === true,
   };
   const children = (node.children || []).map((child) => htmlNode(doc, child, childContext)).join("\n");
-  return `<div class="${cls}" style="${style}">${children ? `\n${children}\n` : ""}</div>`;
+  return `<div class="${cls}"${linkAttr} style="${style}">${children ? `\n${children}\n` : ""}</div>`;
 }
 
 function externalPaintUrl(options, pageId) {
@@ -223,6 +243,111 @@ export function exportCss(doc, options = {}) {
   return `/* Screens — ${doc.name || "Untitled"} */\n${rules.join("\n")}\n`;
 }
 
+/* ---------------------------------------------------------- design tokens */
+
+const TOKEN_GROUPS = ["color", "space", "radius", "size", "font"];
+
+function tokenFontFamilies(value) {
+  const out = [];
+  let current = "";
+  let quote = "";
+  for (const char of String(value || "")) {
+    if (quote) {
+      if (char === quote) quote = "";
+      else current += char;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === ",") {
+      if (current.trim()) out.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  if (current.trim()) out.push(current.trim());
+  return out;
+}
+
+function dtcgColor(value) {
+  const color = parseColorValue(value);
+  if (!color) return null;
+  const channel = (n) => Math.round((Math.min(255, Math.max(0, n)) / 255) * 100000) / 100000;
+  return {
+    colorSpace: "srgb",
+    components: [channel(color.r), channel(color.g), channel(color.b)],
+    alpha: Math.round(Math.min(1, Math.max(0, color.a)) * 100000) / 100000,
+  };
+}
+
+/** A deterministic DTCG 2025.10 literal subset; skipped paths never invent values. */
+export function exportDesignTokensData(doc) {
+  const tokens = doc && doc.tokens ? doc.tokens : {};
+  const out = {};
+  const skipped = [];
+  let count = 0;
+  for (const group of Object.keys(tokens)) {
+    if (!TOKEN_GROUPS.includes(group)) {
+      skipped.push(group);
+      continue;
+    }
+    const entries = tokens[group];
+    if (!entries || typeof entries !== "object" || Array.isArray(entries)) continue;
+    const converted = {};
+    for (const name of Object.keys(entries).sort()) {
+      const path = `${group}.${name}`;
+      const raw = entries[name];
+      if (isTokenRef(raw)) {
+        skipped.push(path);
+        continue;
+      }
+      if (group === "color") {
+        const value = dtcgColor(raw);
+        if (!value) {
+          skipped.push(path);
+          continue;
+        }
+        converted[name] = { $type: "color", $value: value };
+      } else if (group === "font") {
+        if (typeof raw !== "string") {
+          skipped.push(path);
+          continue;
+        }
+        const families = tokenFontFamilies(raw);
+        if (!families.length) {
+          skipped.push(path);
+          continue;
+        }
+        converted[name] = {
+          $type: "fontFamily",
+          $value: families.length === 1 ? families[0] : families,
+        };
+      } else {
+        if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+          skipped.push(path);
+          continue;
+        }
+        converted[name] = { $type: "dimension", $value: { value: round(raw), unit: "px" } };
+      }
+      count += 1;
+    }
+    if (Object.keys(converted).length) out[group] = converted;
+  }
+  const json = `${JSON.stringify(out, null, 2)}\n`;
+  return { json, skipped, count };
+}
+
+export function exportDesignTokensJSON(doc) {
+  const result = exportDesignTokensData(doc);
+  if (!result.count) {
+    throw new Error("No design tokens can be converted to DTCG JSON.");
+  }
+  return result.json;
+}
+
 export function exportHtml(doc, options = {}) {
   const uiOnly = options.uiOnly === true;
   const candidates = options.screenId
@@ -277,6 +402,129 @@ export function exportHtml(doc, options = {}) {
     "</head>",
     "<body>",
     sections,
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
+}
+
+/**
+ * One self-contained, clickable HTML prototype: visible screens in board
+ * order, only one shown at a time, linked nodes navigate, and a corner Back
+ * button walks the visited-screen history. No external scripts or styles.
+ */
+export function exportInteractiveHtml(doc) {
+  const visible = (doc.screens || []).filter((screen) => screen.visible !== false);
+  if (!visible.length) throw new Error("There are no visible screens to export.");
+  const sections = visible
+    .map((screen, index) => {
+      const nodes = (screen.nodes || [])
+        .map((node) =>
+          htmlNode(paintDocFor(doc, screen.id), resolveNode(doc, node), {
+            inStack: false,
+            prototype: true,
+          }),
+        )
+        .filter(Boolean)
+        .join("\n");
+      const paint = paintForScreen(doc, screen, {});
+      let layer = "";
+      if (paint) {
+        if (paint.url) {
+          layer = `<div class="screen-paint" data-paint="${escapeAttr(paint.pageId)}" aria-hidden="true" style="background-image: url('${escapeAttr(paint.url)}')"></div>\n`;
+        } else {
+          layer = `<div class="screen-paint" data-paint="${escapeAttr(paint.pageId)}" aria-hidden="true"></div>\n`;
+        }
+      }
+      const active = index === 0;
+      return (
+        `<section class="screen screen-${slug(screen.name)} prototype-screen" ` +
+        `data-screen="${escapeAttr(screen.id)}" data-prototype-screen="1" ` +
+        `aria-label="${escapeAttr(screen.name || "Screen")}" ` +
+        `${active ? 'aria-hidden="false"' : 'hidden aria-hidden="true"'} ` +
+        `style="width: ${screen.width}px; height: ${screen.height}px; background-color: ${colorCss(screen.background)};">\n` +
+        `${layer}${nodes}\n</section>`
+      );
+    })
+    .join("\n\n");
+  const prototypeCss = [
+    ".prototype-screen[hidden] { display: none !important; }",
+    "[data-link-screen-id] { cursor: pointer; }",
+    ".prototype-back {",
+    "  position: fixed;",
+    "  top: 12px;",
+    "  left: 12px;",
+    "  z-index: 20;",
+    "  min-height: 36px;",
+    "  padding: 0 12px;",
+    "  border: 1px solid rgba(255, 255, 255, 0.18);",
+    "  border-radius: 10px;",
+    "  background: rgba(18, 17, 15, 0.9);",
+    "  color: #f4eee1;",
+    "  font: 600 12px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;",
+    "  cursor: pointer;",
+    "}",
+    ".prototype-back:disabled { opacity: 0.45; cursor: default; }",
+  ].join("\n");
+  const runtime = [
+    "(function () {",
+    "  var screens = Array.prototype.slice.call(document.querySelectorAll('[data-prototype-screen]'));",
+    "  if (!screens.length) return;",
+    "  var byId = new Map();",
+    "  screens.forEach(function (screen) { byId.set(screen.dataset.screen, screen); });",
+    "  var current = screens[0];",
+    "  var visited = [];",
+    "  var back = document.getElementById('prototype-back');",
+    "  function show(screen) {",
+    "    current = screen;",
+    "    screens.forEach(function (item) {",
+    "      var on = item === screen;",
+    "      item.hidden = !on;",
+    "      item.setAttribute('aria-hidden', String(!on));",
+    "    });",
+    "    if (back) back.disabled = visited.length === 0;",
+    "  }",
+    "  function go(id) {",
+    "    var target = byId.get(id);",
+    "    if (!target || target === current) return;",
+    "    visited.push(current.dataset.screen);",
+    "    show(target);",
+    "  }",
+    "  function goBack() {",
+    "    var id = visited.pop();",
+    "    var target = id ? byId.get(id) : null;",
+    "    if (!target) { if (back) back.disabled = true; return; }",
+    "    show(target);",
+    "  }",
+    "  document.addEventListener('click', function (event) {",
+    "    var target = event.target;",
+    "    var link = target && target.closest ? target.closest('[data-link-screen-id]') : null;",
+    "    if (!link) return;",
+    "    event.preventDefault();",
+    "    go(link.getAttribute('data-link-screen-id'));",
+    "  });",
+    "  if (back) back.addEventListener('click', goBack);",
+    "  show(current);",
+    "})();",
+  ].join("\n");
+  return [
+    "<!doctype html>",
+    '<html lang="en">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(doc.name || "Screens")}</title>`,
+    "<style>",
+    exportCss(doc).trimEnd(),
+    prototypeCss,
+    "</style>",
+    "</head>",
+    "<body>",
+    '<button class="prototype-back" id="prototype-back" type="button" aria-label="Back to the previous screen" disabled>Back</button>',
+    sections,
+    "<script>",
+    runtime,
+    "</script>",
     "</body>",
     "</html>",
     "",
@@ -561,6 +809,12 @@ function buildSwiftRegistry(doc) {
   return { components, screens };
 }
 
+function swiftImageAccessibility(node, pad) {
+  if (typeof node.altText !== "string") return [];
+  if (!node.altText) return [`${pad}.accessibilityHidden(true)`];
+  return [`${pad}.accessibilityLabel(${swiftString(node.altText)})`];
+}
+
 function swiftNode(doc, node, ctx, indent) {
   const tokens = doc.tokens;
   const style = node.style || {};
@@ -628,6 +882,7 @@ function swiftNode(doc, node, ctx, indent) {
       lines.push(`${sp(indent + 2)}.frame(width: ${wExpr}, height: ${hExpr})`);
       if (fit === "cover" || fit === "fill") lines.push(`${sp(indent + 2)}.clipped()`);
       lines.push(`${sp(indent + 2)}.clipShape(RoundedRectangle(cornerRadius: ${radius}))`);
+      lines.push(...swiftImageAccessibility(node, sp(indent + 2)));
       lines.push(`${pad}} else {`);
       lines.push(
         `${sp(indent + 1)}RoundedRectangle(cornerRadius: ${radius}).fill(UITokens.colorLine).frame(width: ${wExpr}, height: ${hExpr})`,
@@ -636,9 +891,12 @@ function swiftNode(doc, node, ctx, indent) {
       return lines.join("\n");
     }
     if (!node.src) {
-      return `${pad}RoundedRectangle(cornerRadius: ${radius})
-${sp(indent + 1)}.fill(UITokens.colorLine)
-${sp(indent + 1)}.frame(width: ${wExpr}, height: ${hExpr})`;
+      return [
+        `${pad}RoundedRectangle(cornerRadius: ${radius})`,
+        `${sp(indent + 1)}.fill(UITokens.colorLine)`,
+        `${sp(indent + 1)}.frame(width: ${wExpr}, height: ${hExpr})`,
+        ...swiftImageAccessibility(node, sp(indent + 1)),
+      ].join("\n");
     }
     return [
       `${pad}AsyncImage(url: URL(string: ${swiftString(node.src)})) { image in`,
@@ -648,6 +906,7 @@ ${sp(indent + 1)}.frame(width: ${wExpr}, height: ${hExpr})`;
       `${pad}}`,
       mod(`.frame(width: ${wExpr}, height: ${hExpr})`),
       mod(`.clipShape(RoundedRectangle(cornerRadius: ${radius}))`),
+      ...swiftImageAccessibility(node, sp(indent + 1)),
     ].join("\n");
   }
 
@@ -1023,15 +1282,83 @@ export async function exportPageBundle(doc, options = {}) {
   };
 }
 
+/* --------------------------------------------------------------- screens PNGs */
+
+function pngBaseName(screen, index) {
+  return slug(screen && (screen.name || screen.id)) || `screen-${index + 1}`.slice(0, 40);
+}
+
+function pngFileName(doc, screen, index, used) {
+  const base = pngBaseName(screen, index);
+  let name = `${base}.png`;
+  let suffix = 2;
+  while (used.has(name)) {
+    name = `${base}-${suffix}.png`;
+    suffix += 1;
+  }
+  used.add(name);
+  return name;
+}
+
+function canvasToPngBytes(canvas) {
+  const data = canvas.toDataURL("image/png");
+  const base64 = data.split(",")[1] || "";
+  return base64ToBytes(base64);
+}
+
+function screensForZip(doc) {
+  if (!doc || !Array.isArray(doc.screens)) throw new Error("There are no screens to export.");
+  return doc.screens.filter(
+    (screen) => screen && screen.visible !== false && screen.width > 0 && screen.height > 0,
+  );
+}
+
+/**
+ * Every visible screen as its own 2× PNG, zipped in board order. Each file is
+ * named after the screen (a numeric suffix when two names clash), the screen
+ * background fills the bitmap, its paint page is fitted behind, and painted
+ * layers keep their lock clipping.
+ */
+export async function exportScreensZip(doc, options = {}) {
+  const screens = screensForZip(doc);
+  if (!screens.length) throw new Error("There are no visible screens to export.");
+  for (const screen of screens) {
+    const paintDoc = paintDocFor(doc, screen.id);
+    if (paintDoc && Array.isArray(paintDoc.images)) await ensureImages(paintDoc);
+  }
+  const used = new Set();
+  const files = [];
+  for (let index = 0; index < screens.length; index += 1) {
+    const screen = screens[index];
+    const canvas = renderScreenPNGCanvas(doc, screen, { scale: 2 });
+    if (!canvas) continue;
+    files.push({ name: pngFileName(doc, screen, index, used), data: canvasToPngBytes(canvas) });
+  }
+  if (!files.length) throw new Error("There are no visible screens to export.");
+  const bytes = createZip(files);
+  return {
+    blob: new Blob([bytes], { type: "application/zip" }),
+    extension: "zip",
+    mime: "application/zip",
+    files,
+  };
+}
+
 /* --------------------------------------------------------------- dispatch */
 
-export const UI_EXPORT_FORMATS = ["html", "swiftui", "pdf", "ui", "bundle"];
+export const UI_EXPORT_FORMATS = ["html", "prototype", "swiftui", "pdf", "pngs", "tokens", "ui", "bundle"];
 
 export async function exportUiDocument(doc, format, options = {}) {
   switch (format) {
     case "html":
       return {
         blob: new Blob([exportHtml(doc, options)], { type: "text/html" }),
+        extension: "html",
+        mime: "text/html",
+      };
+    case "prototype":
+      return {
+        blob: new Blob([exportInteractiveHtml(doc)], { type: "text/html" }),
         extension: "html",
         mime: "text/html",
       };
@@ -1045,6 +1372,14 @@ export async function exportUiDocument(doc, format, options = {}) {
       const blob = await exportScreensPDF(doc);
       return { blob, extension: "pdf", mime: "application/pdf" };
     }
+    case "pngs":
+      return exportScreensZip(doc, options);
+    case "tokens":
+      return {
+        blob: new Blob([exportDesignTokensJSON(doc)], { type: "application/json" }),
+        extension: "tokens.json",
+        mime: "application/json",
+      };
     case "ui":
       return {
         blob: new Blob([JSON.stringify(doc)], { type: "application/json" }),

@@ -9,7 +9,8 @@
 import { layoutScreen, resolveNode, resolveNumber, resolveValue } from "./ui-model.js";
 import { paintSourceDataUrl, renderPaintSourceCanvas } from "./ui-paint-source.js";
 import { renderDocument } from "./renderer.js";
-import { chooseExportScreen } from "./ui-underlay.js";
+import { chooseExportScreen, drawUiScreenCanvas } from "./ui-underlay.js";
+import { paintDocFor } from "./page.js";
 
 const fmt = (value) => {
   const number = Number(value);
@@ -77,6 +78,48 @@ export function paintLayersBase64(doc, options = {}) {
   } catch (error) {
     return null;
   }
+}
+
+/**
+ * One screen as a PNG canvas in its own pixels: the screen background fills the
+ * bitmap, the screen's paint page is fitted behind it and the vector UI is
+ * drawn above, at 2× the screen size by default. Hidden screens return null.
+ */
+export function renderScreenPNGCanvas(doc, screen, options = {}) {
+  if (!doc || !screen || screen.visible === false) return null;
+  if (typeof document === "undefined") return null;
+  if (!(screen.width > 0) || !(screen.height > 0)) return null;
+  const scale = options.scale && options.scale > 0 ? options.scale : 2;
+  const paintDoc = paintDocFor(doc, screen.id);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(screen.width * scale));
+  canvas.height = Math.max(1, Math.round(screen.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+
+  const background = colorText(paintDoc.tokens || {}, screen.background, "#ffffff");
+  if (background.toLowerCase() !== "transparent") {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  const paintWidth = paintDoc.canvas.width;
+  const paintHeight = paintDoc.canvas.height;
+  const fit = Math.min(canvas.width / paintWidth, canvas.height / paintHeight);
+  if (fit > 0) {
+    const ox = (canvas.width - paintWidth * fit) / 2;
+    const oy = (canvas.height - paintHeight * fit) / 2;
+    renderDocument(paintDoc, ctx, { s: fit, ox, oy }, { background: false });
+  }
+
+  ctx.save();
+  ctx.setTransform(canvas.width / screen.width, 0, 0, canvas.height / screen.height, 0, 0);
+  drawUiScreenCanvas(ctx, paintDoc, screen, screen.width, screen.height, { paintImages: true });
+  ctx.restore();
+  return canvas;
 }
 
 /* ------------------------------------------------------------------- SVG */

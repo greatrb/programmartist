@@ -15,6 +15,7 @@ import {
   cloneDoc,
   createNode,
   defaultTokens,
+  detachInstance,
   findComponent,
   findNodePath,
   nodeLockInfo,
@@ -46,6 +47,7 @@ export const UI_COMMANDS = [
   "component",
   "variant",
   "insert",
+  "detach",
 ];
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -505,6 +507,15 @@ function makeComponent(doc, path, options) {
   return { component, instance };
 }
 
+function detachCommand(doc, command) {
+  const path = requirePath(doc, command.id || command.nodeId);
+  requireNodeUnlocked(path);
+  if (path.node.type !== "instance") {
+    throw new Error("Only a component instance can be detached.");
+  }
+  return detachInstance(doc, path.node.id);
+}
+
 function variantCommand(doc, command) {
   const component = findComponent(doc, command.componentId);
   if (!component) {
@@ -610,6 +621,8 @@ export function applyUiCommand(doc, command) {
       return variantCommand(doc, command);
     case "insert":
       return insertCommand(doc, command);
+    case "detach":
+      return detachCommand(doc, command);
     default:
       throw new Error(`Unknown command "${op}". Use one of: ${UI_COMMANDS.join(", ")}.`);
   }
@@ -702,6 +715,8 @@ export class UiAgent {
         return `${result.type} ${result.id}`;
       case "insert":
         return `instance ${result.id}`;
+      case "detach":
+        return `detached ${result.name || result.id}`;
       case "update":
         return `${result.type} ${result.id}`;
       case "move":
@@ -745,6 +760,7 @@ export class UiAgent {
       component: (options = {}) => agent.run({ op: "component", ...options }),
       variant: (options = {}) => agent.run({ op: "variant", ...options }),
       insert: (options = {}) => agent.run({ op: "insert", ...options }),
+      detach: (id) => agent.run({ op: "detach", id }),
       undo: () => {
         const done = agent.store.undo();
         agent.record("undo", done, done ? "" : "nothing to undo", done ? "" : "Nothing to undo.");
@@ -788,6 +804,7 @@ window.uiAgent
   .component({ nodeId, name?, description?, id? }) → a node becomes a component + instance
   .variant({ componentId, name?, from?, style?, textStyle?, props? })
   .insert({ componentId, variantId?, props?, rect?, screenId?, parentId? }) → instance
+  .detach(id) → an instance becomes a resolved frame
   .undo() .redo()
   .document() → the .ui JSON
   .load(documentJson)
@@ -807,6 +824,8 @@ Token groups: color, space, radius, size, font. style: { border: null } removes 
 Components have variants; template text uses placeholders like {label}. Insert an
 instance with .insert({ componentId: "cmp-button", variantId: "primary", props: { label: "Go" } }).
 Make a new component from any frame/stack/text node with .component({ nodeId }).
+Detach an instance with .detach(id): it becomes an ordinary frame with its resolved
+children, text and styles baked in, leaving the component and its variants unchanged.
 The person can undo all of it, hide screens or edit anything you add.`;
   }
 
@@ -828,6 +847,7 @@ The person can undo all of it, hide screens or edit anything you add.`;
         component: { nodeId: "string", name: "string?", description: "string?", id: "string?" },
         variant: { componentId: "string", name: "string?", from: "string?", style: "object?", textStyle: "object?", props: "object?" },
         insert: { componentId: "string", variantId: "string?", props: "object?", rect: "{x,y,w,h}?", screenId: "string?", parentId: "string?" },
+        detach: { id: "string" },
       },
       document: {
         format: "ui",

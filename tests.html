@@ -74,7 +74,10 @@
         SCREEN_DEVICES,
         UiStore,
         createUiDocument,
+        contrastForNode,
+        contrastRatio,
         defaultTokens,
+        detachInstance,
         findComponent,
         findNodePath,
         layoutScreen,
@@ -85,7 +88,7 @@
         resolveNumber,
         resolveValue,
       } from "./js/ui-model.js";
-      import { exportCss, exportHtml, exportSwiftUI, exportUiDocument } from "./js/ui-export.js";
+      import { exportCss, exportDesignTokensData, exportDesignTokensJSON, exportHtml, exportInteractiveHtml, exportSwiftUI, exportUiDocument } from "./js/ui-export.js";
       import { UiAgent, applyUiCommand, applyUiScript, normalizeUiScript } from "./js/ui-agent.js";
       import {
         PageStore,
@@ -903,6 +906,217 @@
         assert(html.includes("var(--color-accent)"), "styles reference the variable");
       });
 
+      await test("contrast checks resolve text colours against the nearest opaque background and report AA/AAA", () => {
+        assert(Math.abs(contrastRatio("#000000", "#ffffff") - 21) < 0.01, "black on white is 21:1");
+        const tokens = defaultTokens();
+        tokens.color.canvas = "#ffffff";
+        const doc = normalizeUiDocument(
+          {
+            format: "ui",
+            version: 1,
+            name: "Contrast",
+            tokens,
+            components: [],
+            screens: [
+              {
+                id: "screen-contrast",
+                name: "Contrast",
+                width: 390,
+                height: 844,
+                background: "$color.canvas",
+                nodes: [
+                  {
+                    id: "contrast-stack",
+                    type: "stack",
+                    rect: { x: 10, y: 10, w: 200, h: 120 },
+                    style: { fill: "#000000" },
+                    children: [
+                      {
+                        id: "contrast-mid",
+                        type: "frame",
+                        rect: { x: 10, y: 10, w: 180, h: 90 },
+                        style: { fill: "rgba(0, 0, 0, 0.5)" },
+                        children: [
+                          {
+                            id: "contrast-label",
+                            type: "text",
+                            text: "Readable",
+                            rect: { x: 8, y: 8, w: 150, h: 24 },
+                            style: { color: "#ffffff", fontSize: "$size.body" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    id: "contrast-button",
+                    type: "button",
+                    text: "Go",
+                    rect: { x: 10, y: 150, w: 120, h: 44 },
+                    style: { fill: "$color.paper", color: "#000000" },
+                  },
+                  {
+                    id: "contrast-midgray",
+                    type: "text",
+                    text: "Muted",
+                    rect: { x: 10, y: 210, w: 120, h: 24 },
+                    style: { color: "#777777" },
+                  },
+                  {
+                    id: "contrast-token",
+                    type: "text",
+                    text: "Token",
+                    rect: { x: 10, y: 240, w: 120, h: 24 },
+                    style: { color: "$color.ink" },
+                  },
+                  {
+                    id: "contrast-frame",
+                    type: "frame",
+                    rect: { x: 10, y: 270, w: 120, h: 60 },
+                    style: {},
+                  },
+                ],
+              },
+            ],
+          },
+          { repair: false },
+        );
+        const screenId = doc.screens[0].id;
+        const snapshot = JSON.stringify(doc);
+        const label = contrastForNode(doc, screenId, "contrast-label");
+        assert(label && Math.abs(label.ratio - 21) < 0.01, "nested white on black is 21:1, skipping the translucent frame");
+        assert(label.aaNormal && label.aaLarge && label.aaaNormal && label.aaaLarge, "21:1 passes AA and AAA for normal and large text");
+        assert(label.foreground === "#ffffff" && label.background === "#000000", "resolved colours are reported");
+        assert(JSON.stringify(doc) === snapshot, "computing contrast never modifies the document");
+        const button = contrastForNode(doc, screenId, "contrast-button");
+        assert(button && Math.abs(button.ratio - 21) < 0.01, "a button uses its own fill as the background");
+        const midgray = contrastForNode(doc, screenId, "contrast-midgray");
+        assert(midgray && !midgray.aaNormal && midgray.aaLarge && !midgray.aaaNormal && !midgray.aaaLarge, "4.48:1 fails AA normal, passes AA large and fails AAA");
+        const tokenBefore = contrastForNode(doc, screenId, "contrast-token");
+        const beforeRatio = tokenBefore.ratio;
+        doc.tokens.color.canvas = "#000000";
+        const tokenAfter = contrastForNode(doc, screenId, "contrast-token");
+        assert(tokenAfter.ratio < beforeRatio && tokenAfter.ratio < 2, "changing a token updates the contrast");
+        doc.tokens.color.canvas = "#ffffff";
+        assert(JSON.stringify(doc) === snapshot, "computing contrast never modifies the document");
+        assert(contrastForNode(doc, screenId, "contrast-frame") === null, "other node types have no contrast readout");
+      });
+
+      await test("frames and buttons keep a screen link without changing how exports render them", () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false, name: "Link Test" });
+        page.screens.push({
+          id: "screen-target",
+          name: "Target",
+          width: 390,
+          height: 844,
+          background: "$color.canvas",
+          nodes: [],
+        });
+        page.screens[0].nodes = [
+          {
+            id: "link-frame",
+            type: "frame",
+            name: "Linked frame",
+            rect: { x: 10, y: 10, w: 120, h: 80 },
+            style: { fill: "$color.paper" },
+            linkScreenId: "screen-target",
+          },
+          {
+            id: "link-button",
+            type: "button",
+            name: "Linked button",
+            text: "Go",
+            rect: { x: 10, y: 100, w: 120, h: 44 },
+            style: { fill: "$color.accent", color: "$color.accent-ink" },
+            linkScreenId: "screen-target",
+          },
+          {
+            id: "plain-text",
+            type: "text",
+            name: "Plain",
+            text: "Hi",
+            rect: { x: 10, y: 150, w: 100, h: 24 },
+            style: { color: "$color.ink" },
+            linkScreenId: "screen-target",
+          },
+        ];
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        assert(findNodePath(doc, "link-frame").node.linkScreenId === "screen-target", "a frame keeps its link");
+        assert(findNodePath(doc, "link-button").node.linkScreenId === "screen-target", "a button keeps its link");
+        assert(!("linkScreenId" in findNodePath(doc, "plain-text").node), "other node types do not keep links");
+        const round = normalizePage(JSON.parse(JSON.stringify(doc)), { repair: false });
+        assert(findNodePath(round, "link-frame").node.linkScreenId === "screen-target", "links round-trip in a page");
+        const withoutLinks = JSON.parse(JSON.stringify(doc));
+        for (const node of withoutLinks.screens[0].nodes) delete node.linkScreenId;
+        assert(exportHtml(doc) === exportHtml(withoutLinks), "HTML export is unchanged by a link");
+        assert(exportSwiftUI(doc) === exportSwiftUI(withoutLinks), "SwiftUI export is unchanged by a link");
+      });
+
+      await test("image descriptions round-trip and reach HTML and SwiftUI without changing geometry", () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false, name: "Alt Test" });
+        const screen = page.screens[0];
+        screen.nodes = [
+          {
+            id: "alt-photo",
+            type: "image",
+            name: "Photo",
+            rect: { x: 10, y: 10, w: 120, h: 80 },
+            style: { fit: "cover" },
+            src: "https://example.com/photo.png",
+            altText: "  Koi at dusk  ",
+          },
+          {
+            id: "alt-decor",
+            type: "image",
+            name: "Squiggle",
+            rect: { x: 10, y: 100, w: 120, h: 80 },
+            style: {},
+            src: "https://example.com/squiggle.png",
+            altText: "",
+          },
+          {
+            id: "alt-legacy",
+            type: "image",
+            name: "Legacy",
+            rect: { x: 10, y: 190, w: 120, h: 80 },
+            style: {},
+            src: "https://example.com/legacy.png",
+          },
+        ];
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        assert(findNodePath(doc, "alt-photo").node.altText === "Koi at dusk", "a description is trimmed and kept");
+        assert(findNodePath(doc, "alt-decor").node.altText === "", "an empty description means decorative");
+        assert(!("altText" in findNodePath(doc, "alt-legacy").node), "an absent description stays absent");
+        const html = exportHtml(doc);
+        assert(html.includes('alt="Koi at dusk"'), "HTML export carries the description as alt text");
+        assert(/<img[^>]+src="https:\/\/example.com\/squiggle.png"[^>]+aria-hidden="true"/.test(html), "HTML skips a decorative image for assistive technology");
+        assert(/<img[^>]+src="https:\/\/example.com\/legacy.png"[^>]+alt=""/.test(html), "a legacy image keeps an empty alt with no aria-hidden");
+        const swift = exportSwiftUI(doc);
+        assert(swift.includes('.accessibilityLabel("Koi at dusk")'), "SwiftUI uses the description as an accessibility label");
+        assert(swift.includes(".accessibilityHidden(true)"), "SwiftUI hides a decorative image");
+      });
+
+      await test("design tokens export as deterministic DTCG JSON and report skipped paths", () => {
+        const doc = createUiDocument({ name: "Token Test" });
+        doc.tokens.color.ink = "#33669980";
+        doc.tokens.space.md = 12.5;
+        doc.tokens.font.heading = '"New York", Georgia, serif';
+        doc.tokens.color.alias = "$color.ink";
+        const data = exportDesignTokensData(doc);
+        assert(data.skipped.includes("color.alias"), "aliases are reported as skipped");
+        const json = exportDesignTokensJSON(doc);
+        assert(json === exportDesignTokensJSON(doc), "repeat exports are byte-identical");
+        const parsed = JSON.parse(json);
+        assert(parsed.color.ink.$type === "color", "colours carry the DTCG colour type");
+        assert(Array.isArray(parsed.color.ink.$value.components) && parsed.color.ink.$value.components.length === 3, "colours use sRGB components");
+        assert(parsed.space.md.$type === "dimension" && parsed.space.md.$value.unit === "px", "spacing uses px dimensions");
+        assert(Array.isArray(parsed.font.heading.$value) && parsed.font.heading.$value[0] === "New York", "font families are parsed from CSS lists");
+        assert(!("alias" in parsed.color), "an alias never reaches the JSON");
+        const before = JSON.stringify(doc);
+        exportDesignTokensJSON(doc);
+        assert(JSON.stringify(doc) === before, "exporting tokens never edits the page");
+      });
+
       await test("an instance takes its variant and its props", () => {
         const doc = createUiDocument();
         const quiet = resolveNode(doc, {
@@ -1045,6 +1259,74 @@
         const resolved = resolveNode(store.doc, path.node);
         assert(resolved.children[0].text === "Ship it", "the instance resolves the prop");
         assert(child && findNodePath(store.doc, child.id) === null, "the old child id is gone from the screen tree");
+      });
+
+      await test("a component instance detaches into an editable resolved frame as one undo step", () => {
+        const store = new UiStore(createUiDocument());
+        const agent = new UiAgent({ store });
+        const screenId = store.doc.screens[0].id;
+        const instance = agent.api.insert({
+          componentId: "cmp-button",
+          variantId: "primary",
+          screenId,
+          rect: { x: 40, y: 300, w: 180, h: 50 },
+          props: { label: "Ship it" },
+        });
+        const before = resolveNode(store.doc, findNodePath(store.doc, instance.id).node);
+        const componentBefore = JSON.stringify(store.doc.components.find((item) => item.id === "cmp-button"));
+        const undoBefore = store.undoStack.length;
+        const resolved = agent.api.detach(instance.id);
+        const path = findNodePath(store.doc, instance.id);
+        const frame = path && path.node;
+        assert(resolved && frame && frame.type === "frame", "the instance is replaced by a frame with the same id");
+        assert(
+          frame.rect.x === 40 && frame.rect.y === 300 && frame.rect.w === 180 && frame.rect.h === 50,
+          "the detached frame keeps the instance's position and size",
+        );
+        assert(frame.children.length === before.children.length, "the resolved children move to the frame");
+        assert(
+          frame.children.some((child) => child.text === "Ship it") && JSON.stringify(frame.style) === JSON.stringify(before.style),
+          "props, text and styles are baked in",
+        );
+        assert(
+          JSON.stringify(store.doc.components.find((item) => item.id === "cmp-button")) === componentBefore,
+          "the component and its variants are unchanged",
+        );
+        assert(store.undoStack.length === undoBefore + 1, "detaching is one undo step");
+        assert(findNodePath(store.doc, frame.children[0].id), "the detached children are real nodes in the screen tree");
+        const locked = agent.api.insert({
+          componentId: "cmp-button",
+          variantId: "quiet",
+          screenId,
+          rect: { x: 40, y: 380, w: 160, h: 48 },
+        });
+        agent.api.update({ id: locked.id, visible: false });
+        agent.api.detach(locked.id);
+        assert(findNodePath(store.doc, locked.id).node.visible === false, "a hidden instance stays hidden after detaching");
+        store.undo();
+        assert(findNodePath(store.doc, locked.id).node.type === "instance", "undo puts the instance back");
+        const refused = agent.api.insert({
+          componentId: "cmp-button",
+          variantId: "primary",
+          screenId,
+          rect: { x: 40, y: 460, w: 160, h: 48 },
+        });
+        agent.api.update({ id: refused.id, locked: true });
+        let threw = false;
+        try {
+          agent.api.detach(refused.id);
+        } catch (error) {
+          threw = true;
+        }
+        assert(threw && findNodePath(store.doc, refused.id).node.type === "instance", "a locked instance refuses to detach");
+        const plain = agent.api.add({ type: "frame", screenId, rect: { x: 10, y: 10, w: 40, h: 40 } });
+        let refusedFrame = false;
+        try {
+          detachInstance(store.doc, plain.id);
+        } catch (error) {
+          refusedFrame = true;
+        }
+        assert(refusedFrame, "a plain frame is not an instance to detach");
       });
 
       await test("a variant command adds a variant, a token command changes a token", () => {
@@ -1839,6 +2121,68 @@
         );
       });
 
+      await test("Screens PDF turns linked frames and buttons into internal GoTo annotations", async () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false, name: "PDF Links" });
+        page.screens.push({
+          id: "screen-target",
+          name: "Target",
+          width: 390,
+          height: 844,
+          background: "#ffffff",
+          nodes: [],
+        });
+        page.screens.push({
+          id: "screen-hidden",
+          name: "Hidden",
+          width: 390,
+          height: 844,
+          background: "#ffffff",
+          visible: false,
+          nodes: [],
+        });
+        page.screens[0].nodes = [
+          {
+            id: "pdf-link-frame",
+            type: "frame",
+            name: "Linked frame",
+            rect: { x: 20, y: 30, w: 100, h: 50 },
+            style: { fill: "$color.paper" },
+            linkScreenId: "screen-target",
+          },
+          {
+            id: "pdf-link-button",
+            type: "button",
+            name: "Hidden link",
+            text: "Hidden",
+            rect: { x: 20, y: 100, w: 100, h: 44 },
+            style: { fill: "$color.accent", color: "$color.accent-ink" },
+            linkScreenId: "screen-hidden",
+          },
+          {
+            id: "pdf-link-missing",
+            type: "button",
+            name: "Missing link",
+            text: "Missing",
+            rect: { x: 20, y: 160, w: 100, h: 44 },
+            style: { fill: "$color.accent", color: "$color.accent-ink" },
+            linkScreenId: "screen-missing",
+          },
+        ];
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const result = await exportUiDocument(doc, "pdf");
+        const text = new TextDecoder("latin1").decode(new Uint8Array(await result.blob.arrayBuffer()));
+        assert(text.includes("/Type /Annot /Subtype /Link"), "the PDF carries a link annotation");
+        assert((text.match(/\/Subtype \/Link/g) || []).length === 1, "hidden and missing targets are ignored");
+        assert(text.includes("/Rect [20 764 120 814]"), "the annotation sits over the laid-out node rectangle in PDF coordinates");
+        assert(text.includes("/S /GoTo /D [4 0 R /Fit]"), "the annotation jumps to the visible target screen's page");
+        assert(text.includes("/Contents 5 0 R  /Annots [") || text.includes("/Contents 5 0 R /Annots ["), "the page carries its annotation list");
+        const withoutLinks = JSON.parse(JSON.stringify(doc));
+        delete withoutLinks.screens[0].nodes[0].linkScreenId;
+        const clean = await exportUiDocument(withoutLinks, "pdf");
+        const cleanText = new TextDecoder("latin1").decode(new Uint8Array(await clean.blob.arrayBuffer()));
+        assert(!cleanText.includes("/Subtype /Link") && !cleanText.includes("/Annots"), "a document with no links has no annotation objects");
+      });
+
       await test("HTML/CSS and SwiftUI include the painted layers, with a UI-only option", () => {
         const page = createPageDocument({ width: 390, height: 844, starter: false });
         const screenId = page.screens[0].id;
@@ -2494,6 +2838,155 @@
           "a page with no painting has no painted PNG or screen-paint layer",
         );
         assert(blankFiles.has("empty.swift") && blankFiles.has("empty.ui"), "the bundle still has SwiftUI and .ui files");
+      });
+
+      await test("Screens PNGs zip a 2× PNG per visible screen, named after each screen, with board order and clash suffixes", async () => {
+        const page = createPageDocument({ width: 80, height: 60, starter: false, name: "PNG Test" });
+        page.screens[0].name = "Home";
+        page.screens[0].nodes.push({
+          id: "home-title",
+          type: "text",
+          text: "Home",
+          rect: { x: 8, y: 8, w: 60, h: 20 },
+          style: { color: "#000000", fontSize: "$size.title" },
+        });
+        page.screens.push(
+          {
+            id: "screen-hidden",
+            name: "Hidden",
+            width: 50,
+            height: 50,
+            visible: false,
+            nodes: [],
+          },
+          {
+            id: "screen-two",
+            name: "Home",
+            width: 120,
+            height: 90,
+            background: "#00ff00",
+            nodes: [],
+          },
+        );
+        applyCommand(page, { op: "stroke", points: [[5, 30], [70, 30]], color: "#ff0000", width: 14 });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const result = await exportUiDocument(doc, "pngs");
+        assert(result.extension === "zip" && result.blob.type === "application/zip", "a zip download");
+        const files = readStoredZip(new Uint8Array(await result.blob.arrayBuffer()).buffer);
+        assert(files.size === 2, "one PNG per visible screen, hidden screens skipped");
+        assert(files.has("home.png") && files.has("home-2.png"), "clashing screen names get a numeric suffix");
+        assert(!files.has("hidden.png"), "hidden screens produce no file");
+        const first = files.get("home.png");
+        assert(first[0] === 0x89 && first[1] === 0x50 && first[2] === 0x4e && first[3] === 0x47, "each entry is a PNG");
+        const view = new DataView(first.buffer, first.byteOffset, first.byteLength);
+        assert(view.getUint32(16) === 160 && view.getUint32(20) === 120, "the first PNG is 2× the screen size");
+        const second = files.get("home-2.png");
+        const secondView = new DataView(second.buffer, second.byteOffset, second.byteLength);
+        assert(secondView.getUint32(16) === 240 && secondView.getUint32(20) === 180, "the second PNG is 2× its own screen size");
+        const img = new Image();
+        img.src = URL.createObjectURL(new Blob([first], { type: "image/png" }));
+        await new Promise((resolve) => {
+          if (img.complete) resolve();
+          else {
+            img.onload = () => resolve();
+            img.onerror = () => resolve();
+          }
+        });
+        const decode = document.createElement("canvas");
+        decode.width = 160;
+        decode.height = 120;
+        const dctx = decode.getContext("2d");
+        dctx.drawImage(img, 0, 0);
+        const corner = dctx.getImageData(1, 1, 1, 1).data;
+        assert(corner[3] === 255 && corner[0] < 40 && corner[1] < 40 && corner[2] < 40, "the screen background fills the bitmap");
+        const image = await import("./js/ui-compose.js");
+        const canvas = image.renderScreenPNGCanvas(doc, doc.screens[0]);
+        const mid = canvas.getContext("2d").getImageData(80, 60, 1, 1).data;
+        assert(canvas.width === 160 && canvas.height === 120, "the canvas is 2× the screen");
+        assert(mid[3] === 255, "the composed screen covers the whole bitmap");
+      });
+
+      await test("interactive HTML export is one self-contained prototype with visible screens and Back", () => {
+        const page = createPageDocument({ width: 300, height: 300, starter: false, name: "Prototype Test" });
+        page.screens = [
+          {
+            id: "screen-home",
+            name: "Home",
+            width: 390,
+            height: 844,
+            background: "$color.canvas",
+            nodes: [
+              {
+                id: "home-link",
+                type: "frame",
+                name: "Open detail",
+                rect: { x: 20, y: 20, w: 120, h: 60 },
+                style: { fill: "$color.paper" },
+                linkScreenId: "screen-detail",
+                children: [{ id: "home-text", type: "text", name: "Label", text: "Open", rect: { x: 10, y: 10, w: 80, h: 24 }, style: { color: "$color.ink" } }],
+              },
+              {
+                id: "home-hidden-link",
+                type: "button",
+                name: "Hidden target",
+                text: "Hidden",
+                rect: { x: 20, y: 100, w: 120, h: 44 },
+                style: { fill: "$color.accent", color: "$color.accent-ink" },
+                linkScreenId: "screen-hidden",
+              },
+              {
+                id: "home-missing-link",
+                type: "button",
+                name: "Missing target",
+                text: "Missing",
+                rect: { x: 20, y: 154, w: 120, h: 44 },
+                style: { fill: "$color.accent", color: "$color.accent-ink" },
+                linkScreenId: "screen-missing",
+              },
+            ],
+          },
+          {
+            id: "screen-detail",
+            name: "Detail",
+            width: 390,
+            height: 844,
+            background: "$color.paper",
+            nodes: [
+              {
+                id: "detail-back",
+                type: "button",
+                name: "Back home",
+                text: "Home",
+                rect: { x: 20, y: 20, w: 120, h: 44 },
+                style: { fill: "$color.accent", color: "$color.accent-ink" },
+                linkScreenId: "screen-home",
+              },
+            ],
+          },
+          {
+            id: "screen-hidden",
+            name: "Secret",
+            width: 390,
+            height: 844,
+            background: "$color.canvas",
+            visible: false,
+            nodes: [],
+          },
+        ];
+        applyCommand(page, { op: "stroke", points: [[20, 220], [200, 220]], color: "#ff0000", width: 12 });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        const html = exportInteractiveHtml(doc);
+        assert(html.includes("--color-accent: #b33a2b"), "the prototype carries the page tokens and styles");
+        assert(html.includes("data-prototype-screen=\"1\""), "visible screens are sections in the prototype");
+        assert((html.match(/data-prototype-screen="1"/g) || []).length === 2, "only visible screens are exported");
+        assert(!html.includes('data-screen="screen-hidden"'), "hidden screens are skipped");
+        assert(html.includes('data-link-screen-id="screen-detail"'), "linked frames keep their destination");
+        assert(html.includes('data-link-screen-id="screen-missing"'), "missing links stay inert data for the runtime");
+        assert(html.includes('id="prototype-back"') && html.includes("visited.push"), "the corner Back button has a visited-screen history");
+        assert(html.includes("data:image/png;base64,"), "the painted layers are embedded in the file");
+        assert(!/<script[^>]+src=/.test(html) && !/<link[^>]+rel="stylesheet"/.test(html), "no external script or stylesheet is used");
+        const result = await exportUiDocument(doc, "prototype");
+        assert(result.extension === "html" && result.blob.type === "text/html", "the prototype downloads as one HTML file");
       });
 
       await test("the brand tokens, mark and guidelines keep the printmaker identity", async () => {

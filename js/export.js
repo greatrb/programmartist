@@ -10,7 +10,7 @@
 // an eraser erases pixels and a path cannot say what it removed.
 
 import { ensureImages, getLoadedImage, itemsOfLayer, pressureScale, renderDocument, renderLayerToCanvas, renderToCanvas } from "./renderer.js";
-import { lockedUiRects, resolveValue } from "./ui-model.js";
+import { layoutScreen, lockedUiRects, resolveValue } from "./ui-model.js";
 import { chooseExportScreen, drawUiPageOnCanvas } from "./ui-underlay.js";
 import { pdfUiOverlay, svgUiOverlay } from "./ui-compose.js";
 import { paintDocFor } from "./page.js";
@@ -621,14 +621,48 @@ export async function exportPDF(doc, options = {}) {
 /**
  * One PDF with a page per visible screen, in board order. Each page is the
  * screen's own size, with its painted layers fitted behind and its vector UI
- * above them; the screen background fills the page.
+ * above them; the screen background fills the page. Linked frames and buttons
+ * get internal GoTo annotations when their target screen is visible.
  */
+function pdfLinkRect(rect, pageWidth, pageHeight) {
+  if (!rect || !(rect.w > 0) || !(rect.h > 0)) return null;
+  const x1 = Math.max(0, Math.min(pageWidth, rect.x));
+  const y1 = Math.max(0, Math.min(pageHeight, rect.y));
+  const x2 = Math.max(0, Math.min(pageWidth, rect.x + rect.w));
+  const y2 = Math.max(0, Math.min(pageHeight, rect.y + rect.h));
+  if (x2 <= x1 || y2 <= y1) return null;
+  return [x1, pageHeight - y2, x2, pageHeight - y1];
+}
+
+function pdfScreenLinks(doc, screen, visibleScreenIds) {
+  const layout = layoutScreen(doc, screen);
+  const links = [];
+  const visit = (nodes) => {
+    for (const node of nodes || []) {
+      if (!node || node.visible === false) continue;
+      if (
+        (node.type === "frame" || node.type === "button") &&
+        node.linkScreenId &&
+        visibleScreenIds.has(node.linkScreenId)
+      ) {
+        const rect = layout.get(node.id);
+        const pdfRect = rect ? pdfLinkRect(rect, screen.width, screen.height) : null;
+        if (pdfRect) links.push({ rect: pdfRect, targetScreenId: node.linkScreenId });
+      }
+      if (Array.isArray(node.children)) visit(node.children);
+    }
+  };
+  visit(screen.nodes);
+  return links;
+}
+
 export async function exportScreensPDF(doc) {
   if (!doc || !Array.isArray(doc.screens)) throw new Error("There are no screens to export.");
   const screens = doc.screens.filter(
     (screen) => screen && screen.visible !== false && screen.width > 0 && screen.height > 0,
   );
   if (!screens.length) throw new Error("There are no visible screens to export.");
+  const visibleScreenIds = new Set(screens.map((screen) => screen.id));
 
   const streams = createPdfStreams();
   const pages = [];
@@ -682,6 +716,8 @@ export async function exportScreensPDF(doc) {
       contentStream: content.join("\n") + "\n",
       usesFonts,
       resources,
+      screenId: screen.id,
+      links: pdfScreenLinks(doc, screen, visibleScreenIds),
     });
   }
   return writePdf(streams, pages);
@@ -718,6 +754,23 @@ async function writePdf(streams, pages) {
   for (const image of images) {
     imageIds.push({ image: nextId, smask: image.hasAlpha ? nextId + 1 : null });
     nextId += image.hasAlpha ? 2 : 1;
+  }
+  const pageIndexByScreen = new Map();
+  pages.forEach((page, index) => {
+    if (page.screenId) pageIndexByScreen.set(page.screenId, index);
+  });
+  const annotationsByPage = pages.map(() => []);
+  for (let index = 0; index < pages.length; index += 1) {
+    for (const link of pages[index].links || []) {
+      const targetIndex = pageIndexByScreen.get(link.targetScreenId);
+      if (targetIndex == null) continue;
+      annotationsByPage[index].push({
+        id: nextId,
+        targetPageId: pageIds[targetIndex],
+        rect: link.rect,
+      });
+      nextId += 1;
+    }
   }
   const total = nextId - 1;
 
@@ -769,12 +822,16 @@ async function writePdf(streams, pages) {
       .filter(Boolean)
       .join(" ");
     begin(pageIds[index]);
+    const annots = annotationsByPage[index];
+    const annotsResource = annots.length
+      ? ` /Annots [${annots.map((annot) => `${annot.id} 0 R`).join(" ")}]`
+      : "";
     write(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(page.width)} ${fmt(page.height)}] ` +
         `/Resources << /ProcSet [/PDF /ImageC${page.usesFonts ? " /Text" : ""}] /ExtGState << ${gsResources} >> /XObject << ${imageResources} >>${
           page.usesFonts ? fontResources : ""
         } >> ` +
-        `/Contents ${contentIds[index]} 0 R >>`,
+        `/Contents ${contentIds[index]} 0 R${annotsResource} >>`,
     );
     end();
   });
@@ -826,6 +883,17 @@ async function writePdf(streams, pages) {
       end();
     }
   });
+
+  for (const pageAnnots of annotationsByPage) {
+    for (const annot of pageAnnots) {
+      begin(annot.id);
+      write(
+        `<< /Type /Annot /Subtype /Link /Rect [${annot.rect.map((value) => fmt(value)).join(" ")}] ` +
+          `/Border [0 0 0] /A << /S /GoTo /D [${annot.targetPageId} 0 R /Fit] >> >>`,
+      );
+      end();
+    }
+  }
 
   const xref = length;
   write(`xref\n0 ${total + 1}\n`);

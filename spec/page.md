@@ -164,6 +164,12 @@ page when it has one:
   screen background filling the page, its own paint page fitted behind (locked
   UI areas clipped out), and its vector UI drawn at 1:1 above. Hidden screens
   are skipped and the file is named after the page.
+- **Screens PNGs** — one `.zip` (this page's zero-dependency writer) with a
+  2× PNG for every visible screen in board order: the screen background fills
+  the bitmap, the screen's paint page is fitted behind (lock clipping kept) and
+  the UI screen is drawn above. Each file is named after the screen
+  (`<screen-name>.png`, then a numeric suffix when two names clash), hidden
+  screens are skipped, and the zip is named after the page.
 - **HTML/CSS** — the UI screens as sections, with each screen's paint page
   embedded as a base64 PNG behind it (`.screen-paint`, matched by
   `data-paint="<paintPageId>"` when screens use different pages). The handoff

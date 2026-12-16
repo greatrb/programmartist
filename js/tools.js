@@ -109,6 +109,7 @@ export class PaintView {
     // The UI layout of the same page is drawn under the strokes; the menu can
     // hide it. Other tabs' selections are drawn read-only on top of the layout.
     this.showUiLayout = true;
+    this.penOnly = false;
     this.remoteSelections = [];
 
     this.stroke = null;
@@ -464,6 +465,7 @@ export class PaintView {
       return;
     }
     if (this.gesture) return;
+    if (this.penOnly && event.pointerType === "touch") return;
     if (this.style.tool === "curve") {
       this.onCurvePointerDown(event);
       return;
