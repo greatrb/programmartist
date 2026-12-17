@@ -3,7 +3,7 @@
 # The base image is pinned by digest, not by tag: a tag can move, so
 # `node:22-slim` could quietly become a different image than the one reviewed.
 # Bump the digest deliberately, with the checks passing.
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
 
 ENV NODE_ENV=production
 WORKDIR /app
