@@ -53,6 +53,82 @@ The example is written as a command script in `js/demo.js`, so the same picture
 is what a script, an agent and a person can all paint. The tests replay it to
 prove that.
 
+## Security
+
+The project is public, so its threat model is written down rather than assumed.
+Two rules explain the shape of it.
+
+**A collaboration link is a password.** `#room=<id>` is 128 random bits and is
+the only thing standing between a stranger and a page. It is not an account, it
+can be revoked from the Share sheet or ends when the room expires, and anyone
+holding it can edit unless it is the separate view-only link, which can watch
+live but cannot change the page. The Share sheet can also put a room passphrase
+on top: the server then checks it on every request, and the passphrase itself is
+kept nowhere — not in the page, the link or this browser. Everything that follows
+from that is in [Accepted limitations](#accepted-limitations): no per-person
+permissions, no moderation beyond the caps.
+
+**Page content is untrusted input.** Once a link is shared, someone else authors
+the text that your editor renders and your exports contain. So:
+
+- Ops may not name `__proto__`, `constructor` or `prototype`, in a path segment
+  or inside a value, and every write is an own data property. Token groups and
+  names on the prototype chain are dropped on load and refused by the agent;
+  without that, one participant could poison `Object.prototype` for every other
+  participant and for the server, which applies the same ops.
+- A page name, token value, node text, colour, image data or screen background
+  is escaped or neutralised at every boundary it crosses: CSS declarations, CSS
+  and Swift comments, Swift string literals, HTML text and attributes, SVG
+  attributes, and the `<script>` of the exported prototype. A shared page whose
+  nodes are nested past the depth cap is repaired instead of overflowing a
+  stack, and the room document is normalised before it is adopted.
+- The server serves an **allowlist**, not the repository: `index.html`, the
+  studio's own files and the specs. `server/`, `tools/`, `promo/`, dotfiles,
+  `package.json` and the `Dockerfile` answer `404`, so a stray key or note cannot
+  be read from the web. The check runs on the decoded, resolved and real path
+  after encoded slashes and dot segments are stripped, and symlinks may not
+  step outside it.
+
+What is deliberately **not** defended against, since it would be a false
+promise: a compromised device or browser, someone who is given the link, and
+volume-based denial of service from many machines at once. The caps bound what a
+single address can consume; they are not a CDN.
+
+### Repository settings only the owner can turn on
+
+These are GitHub settings, not files, so they must be switched on in the
+repository's own settings. Each one is a real protection against someone else
+taking over the code:
+
+1. **Settings → Code security → Secret scanning** and **Push protection** — on.
+   A key pasted into a commit is refused before it is pushed, and any that lands
+   is reported privately.
+2. **Settings → Code security → Dependabot alerts** and **Dependabot security
+   updates** — on. [`dependabot.yml`](.github/dependabot.yml) then keeps
+   `playwright`, the pinned Docker digest and the pinned action SHAs current.
+3. **Settings → Rules → New branch ruleset** for `main`: require a pull request,
+   require the `tests` and `codeql` checks to pass, block force pushes and block
+   deletion. This is what stops a compromised token from rewriting `main`.
+4. **Settings → Code security → CodeQL** — the workflow in
+   [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) runs it, and
+   the ruleset above should require it.
+5. **Settings → General → Pull requests** — squash or rebase only, and delete
+   branches after merge.
+6. **Settings → Access** — two-factor authentication on the account, no
+   long-lived personal access tokens with write scope; prefer a fine-grained
+   token that expires.
+7. **Advisories** — private vulnerability reporting is on, so
+   [`SECURITY.md`](SECURITY.md)'s link works.
+
+What is already enforced in the repository itself: actions pinned to commit SHAs
+(a tag can be moved to different code), `permissions: contents: read` at the top
+of every workflow with write granted only to the one step that commits the promo
+film, `persist-credentials: false` so a checked-out token is not left in the
+working tree, `npm ci --ignore-scripts` so a dependency's install hook cannot
+run, the container base image pinned by digest and running as the unprivileged
+`node` user, and `.gitignore`/`.dockerignore` refusing the usual secret shapes
+before they can be committed or copied into an image.
+
 ## What it does
 
 | | |
@@ -207,8 +283,13 @@ screen, preview and export follows.
   `(hidden)`), or **No link** to clear it. Linked nodes carry a small chain
   badge on the board, and setting or clearing a link is one undo step. In
   Presentation, tapping a linked frame or button jumps to its target screen
-  when the target is visible; links to hidden or missing screens are ignored,
-  and exports render exactly as before.
+  when the target is visible; links to hidden or missing screens are ignored.
+  The bottom pill's compact **Back** button — and **Backspace** while the
+  viewer has focus — steps back through the screens visited by links, skipping
+  targets that later become hidden, missing or current, and stays disabled
+  until a link is followed. **Previous**, **Next**, arrow keys, a horizontal
+  swipe and closing and reopening clear that history. Back never changes the
+  document, active screen or undo stack, and exports render exactly as before.
 - **Trustworthy autosave.** The top bar shows **Saving…**, **Saved on this
   device** with the last confirmed time, or **Not saved**. Document → **Save
   status** offers Retry and Download a copy on failure; leaving an unsaved page
@@ -316,12 +397,27 @@ screen, preview and export follows.
 - **Present.** **Document → Present…** in either mode opens a full-screen
   ink-black viewer over the studio: the page canvas fitted in the centre with
   the active visible screen composited over the painted layers, the ProgrammArtist seal,
-  wordmark and screen name at top left, a Close button at top right, and a
-  compact pill at the bottom with Previous, Next and an `n of m` counter. Arrow
-  keys, the pill buttons and a horizontal swipe move through visible screens
-  without changing the document, active screen or undo stack; tapping a frame
-  or button with a screen link jumps to its target, while taps on unlinked
-  nodes do nothing; **Esc** or
+  wordmark and screen name at top left, a Close button at top right, and
+  compact pills at the bottom with Back, Previous, Next and an `n of m` counter,
+  plus Fit, 100% and 2× zoom controls.
+  Arrow keys, the pill buttons and a horizontal swipe move through visible
+  screens without changing the document, active screen or undo stack; tapping a
+  frame or button with a screen link jumps to its target, while taps on
+  unlinked nodes do nothing, and **Back** (or **Backspace**) retraces those
+  link jumps until the history is empty. Pinching two touch pointers or
+  pressing **+**/**−** zooms without changing the current screen, link history,
+  document, active screen or undo stack, and closing Presentation resets the
+  view to Fit. A vertical swipe down on the stage closes the viewer and returns
+  to the mode it came from, clearing the link history exactly like **Close**,
+  while horizontal swipes still move between screens and button taps still
+  click. **Tab** and **Shift+Tab** move between the linked frames and
+  buttons on the current screen, drawing a visible focus ring over the page
+  canvas, and **Enter** or **Space** follows the focused link; focus stays
+  inside the viewer without changing the document, active screen or undo stack.
+  Hovering a linked frame or button, or moving keyboard focus to it, shows a
+  small overlay naming the destination screen; hidden targets are labelled
+  **Hidden**, missing targets show no label, and the label never changes the
+  document, active screen or undo stack. **Esc** or
   **Close** returns to the mode it came from, with no editor chrome, handles,
   guides or selection outlines showing.
 - **History.** Either Document menu has **History…**: save a named snapshot of
@@ -357,7 +453,8 @@ its own key on the same device shelf as the painting.
   is Playwright, and only for the checks. `js/ai.js` calls a picture model
   directly from the browser with the person's own key.
 - **A shelf, not a cloud.** The last drawing is kept in IndexedDB (with a
-  localStorage fallback). There are no accounts, no server and no uploads.
+  localStorage fallback). There are no accounts and no uploads unless you share
+  a live collaboration link.
 
 
 ## What was hard
@@ -395,6 +492,114 @@ and the app icon are drawn as SVG in the same palette, from the same direction.
 The full brand rules — lockup, palette roles, type, icons, motion, voice and
 assets — live in [`docs/brand-guidelines.md`](docs/brand-guidelines.md).
 
+## Collaboration links (optional server)
+
+Local-only editing stays the default: the local shelf (IndexedDB → localStorage)
+is the always-on source of truth and offline editing works as before. The
+repository also has a small Node server (`server/index.mjs`, `Dockerfile`, no
+dependencies) for **collaboration links**. There are no accounts, no passwords,
+no email, no database and no sign-up.
+
+- **Share this page.** In Paint or Screens, **Share this page** opens a Share
+  sheet with **Who can use the link**: **Anyone with the link can edit** or
+  **Anyone with the link can view**. Creating an edit link asks the server for
+  an in-memory room, puts `#room=<id>` in the studio address and shows the
+  full link with **Copy link**. Opening the sheet again reuses the room already
+  in the address.
+- **Expiry and revoke.** The Share sheet shows when the collaboration link
+  will expire — 12 hours after the last activity, refreshed when the sheet
+  opens. **Revoke link** asks for confirmation, then deletes the room on the
+  server, closes every open stream at once with a final `gone` event, clears
+  the address hash and keeps the local page on screen. A view-only capability
+  is refused with `403` on revoke. Revoked or expired links answer `404` for
+  reads, ops, presence and events, and local pages on every device are left
+  untouched.
+- **View-only links.** Choosing **Anyone with the link can view** creates a
+  room with a separate view-only capability. The owner stays connected with
+  the edit capability and can still paint; the address hash keeps the edit id
+  while the Share sheet offers the view link. Opening the view link joins
+  read-only: live updates and presence still arrive, but the server refuses
+  the viewer's ops with `403` and the viewer's browser blocks local changes.
+  The page opens in the full-screen Presentation viewer, locked open with the
+  close button hidden and Escape ignored; the edit controls and mode switch
+  are hidden, and leaving the room or `window.paint.presentation.close()` ends
+  the view.
+- **Passphrase-protected rooms.** The Share sheet takes an optional room
+  passphrase when the link is created. The server keeps only a salted scrypt
+  digest — the text itself is stored nowhere — and checks the passphrase
+  (`x-room-key` header) on every request that touches the room: joining, ops
+  in and out, presence, the live stream and revoke. A request without it is
+  answered `403` with `passphraseRequired`, a wrong one with a clear refusal,
+  and repeated wrong attempts are slowed with `429`. The join prompt asks for
+  the passphrase before the room shows anything, and each browser keeps it in
+  memory for the session only — never in the page, the link or storage — so a
+  reload asks for it again. Rooms created without a passphrase behave exactly
+  as before.
+- **Join from a link.** Opening `#room=<id>` asks for a name, remembers it in
+  `localStorage` as `paint.painterName` (trimmed, 24 characters, default
+  Painter), shows the room's page name and how many are already there, then
+  fetches the room and adopts its page through the existing page path. Cancel
+  leaves the local page with the link still in the address.
+- **Owner.** The browser that created the link records its id under
+  `paint.roomOwned`; returning to the link names it `owner` and skips the name
+  dialog. The name is a label, not an identity — two people can type the same
+  name. A share link is a capability, so anyone holding an edit link can edit;
+  a view-only link can watch live updates and presence without changing the
+  page.
+- **Leave.** **Leave** in the Share sheet stops the stream, clears the hash and
+  returns to the local page.
+- **Live collaboration.** The same field-level ops (`js/ops.js`: last-writer-wins
+  stamps ordered by `(l, a)`, fractional inserts, atomic strokes) travel over
+  `POST /api/rooms/:id/ops` and an SSE stream using `Last-Event-ID`; presence
+  is heartbeated every 5 s and stale after 15 s. Remote ops apply without a
+  local undo entry; offline edits queue and replay once; a same-path clash
+  shows the existing “Updated <field> from another painter” toast.
+- **Hardening.** Security headers (CSP with `script-src 'self'` and an explicit
+  `connect-src` for the three picture providers Ask AI calls, HSTS, `nosniff`,
+  `frame-ancestors 'none'`, Permissions-Policy, `worker-src 'self'`), same-origin
+  checks on every write, request body limits, request and header timeouts, and
+  caps with clear errors: 200 rooms per process, 20 rooms per address, room
+  creation 10 per minute per address (`429` with `Retry-After`), 4 MiB per
+  document and 96 MiB of documents in total (`413`/`503`), 2000 ops and 768 KiB
+  per batch (`413`), 40 streams per room and 200 in total, ops rate 240 per
+  minute per room, presence capped at 40 per room, and `404` for an unknown,
+  revoked or expired room. An SSE stream that stops reading is dropped instead
+  of buffered.
+- **Untrusted page content.** A shared link means someone else authors text that
+  lands in your editor and in every export, so page content is treated as input:
+  ops may not name `__proto__`, `constructor` or `prototype` in a path segment or
+  a value key (which would poison `Object.prototype` in every browser in the room
+  and in the server that applies the same ops), a page name cannot close a CSS
+  or Swift comment, a Swift string escapes `$` so a value cannot open an
+  interpolation, a token value cannot end its CSS declaration, and every
+  exported file escapes text at the boundary.
+
+### Accepted limitations
+
+- Rooms live **in server memory only**: a restart or redeploy ends every open
+  link and the design goes with the container. Save a copy if it matters.
+- Because two containers would hold two different rooms, the service must run a
+  **single instance** (`max-instances=1`); that is a real ceiling on how many
+  people a link can serve, alongside the 512 MiB container cap. This is why the
+  memory caps above are measured in total, not only per room.
+- Anyone holding a link can open it: an edit link lets them edit and a
+  view-only link lets them watch live updates and presence without changing the
+  page. There are no per-person permissions. There is no moderation beyond
+  the room cap and rate limits, so treat a shared link as public. A link is a
+  capability — like a password — and it is in the address, so it reaches any
+  service the page is served from and anyone the link is forwarded to.
+- The name is only a label; two people can use the same one.
+- A room with no activity for 12 hours is dropped; the Share sheet shows that
+  expiry time, and **Revoke link** ends the room at once and closes every open
+  stream. Either way, local pages on every device are untouched.
+- `x-forwarded-for` and `x-forwarded-host` are ignored unless `TRUST_PROXY=1`
+  is set, because the headers are client-controlled. Set `TRUST_PROXY=1` only
+  behind a proxy that overwrites them, and set `APP_ORIGIN` to the public origin
+  when the proxy rewrites `Host`, so same-origin writes still pass.
+- Ask AI keeps its own provider key in this browser's `localStorage`; it is never
+  sent to the studio. See [`SECURITY.md`](SECURITY.md) for the risk that carries
+  and how to limit it.
+
 ## Run it
 
 The app needs no build:
@@ -403,13 +608,21 @@ The app needs no build:
 open index.html          # or tap Run in the app
 ```
 
+The optional collaboration server:
+
+```sh
+npm ci
+npm start                 # node server/index.mjs on 0.0.0.0:8080
+```
+
 The checks:
 
 ```sh
 npm run syntax            # every module parses, no browser needed
-npm install
+npm ci
 npx playwright install chromium
 npm test                  # the parser, tests.html, and the studio itself
+npm run api-test          # against a started collaboration server
 ```
 
 `npm test` runs `npm run syntax` first, then loads `tests.html` in headless
@@ -428,10 +641,35 @@ screens, the curve pen's sampling and gestures, the shape tools, radial symmetry
 repeats and rotated petal copies, per-screen paint pages and their reuse, the
 start screen page sizes and template designs, the eyedropper and recent
 colours, duplicating layers, nudging nodes with the arrow keys, colour contrast
-readouts, screen links and clickable Presentation navigation, the Page bundle zip and Presentation mode's viewer and navigation. The headless run also checks
+readouts, screen links, clickable Presentation navigation, the Page bundle zip and Presentation mode's viewer, navigation, Fit/100%/2× zoom controls with pinch and ± keys, keyboard link focus with its ring and Enter/Space follow, swipe-down close, and the hover/focus link target label with hidden and missing targets. The headless run also checks
 the ProgrammArtist mark and labeled mode switch, 44px chrome targets, AA contrast tokens,
 the docked view toggle, focused sheet dialogs, the contrast readout's live
-updates and the start screen's back action.
+updates and the start screen's back action. Its collaboration checks also join
+an edit link as Rae, then create a view-only link and join it in a third
+browser: the view-only viewer receives live ops and presence inside the locked
+Presentation viewer, shows no edit controls, and refuses local changes. It then
+checks the expiry line and **Revoke link** in the Share sheet: cancelling the
+confirmation keeps the room, accepting deletes it and closes the open stream,
+returns the view-only viewer to an unlocked local page, and leaves both local
+pages unchanged. A fourth browser then joins a passphrase-protected room: the
+join prompt asks for the passphrase, a wrong one is refused in place, the right
+one joins live, and the secret never reaches the link or storage. The API job
+starts the in-memory collaboration server and
+checks room creation, the separate view-only capability (read-only reads,
+viewer presence, live events and `403` on ops), op replay in order, duplicate
+client batches, unknown room `404`s, link expiry reporting and revocation
+(including immediate stream close, `403` for a view-only revoke and `404` after
+revoke), oversized `413`s, presence expiry, the room-creation `429` with
+`Retry-After`, that a prototype-polluting op path is refused with `400`, that
+an op which would grow a page past its cap is refused, that a
+passphrase-protected room checks its key on every request (gated reads, ops,
+presence, stream and revoke, `429` after repeated wrong attempts, and the
+passphrase itself never echoed), that plain rooms are unchanged, and that
+`server/`, `tools/`, `package.json` and the `Dockerfile` are not served.
+`tests.html` additionally proves that a remote op cannot reach the prototype
+chain — by path or inside a value — and that page text and token values cannot
+break out of a CSS declaration, a CSS or Swift comment, a Swift string literal,
+or the exported prototype's single `<script>`.
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the checks on
 every push. The live site above is the FreeMilk public site: tap **Publish** in
@@ -465,6 +703,11 @@ the person who published it can see.
 | `js/snap.js` | smart guides and snapping geometry for dragging and resizing nodes |
 | `js/ui-export.js` | HTML/CSS, SwiftUI, Screens PDF, Screens PNGs, DTCG tokens JSON, `.ui` and Page bundle exports |
 | `js/ui-focus.js` | modal sheet focus trapping, inertness and focus restore |
+| `js/room.js` | collaboration links: edit and view-only share links, join dialog, owner and leave |
+| `js/ops.js` | pure field ops: diffPage, applyOps, validation and stamps |
+| `js/live.js` | SSE collaboration transport, offline queue, presence and selections |
+| `server/` | optional in-memory collaboration server (no database) |
+| `Dockerfile`, `.dockerignore` | the server image (Node 22 slim, no runtime dependencies) |
 | `sw.js` | the offline app-shell service worker |
 | `js/zip.js` | the dependency-free ZIP writer for the Page bundle |
 | `js/ui-agent.js` | `window.uiAgent` and the `.ui` command protocol |
@@ -487,5 +730,7 @@ the five exports and the checks.
 package, porting the model, the renderer and the protocol from `spec/` — after
 this prototype has proven the format.
 
-There are no accounts, no cloud sync and no server. Ask AI uses a picture model
+There are no accounts: local editing needs no server and works offline.
+Opening a collaboration link joins a live in-memory room by typing a name; the
+browser that created the link is called **owner**. Ask AI uses a picture model
 key kept in the browser; the other two channels work without one.

@@ -22,7 +22,7 @@ import {
 import { findNodePath } from "./ui-model.js";
 import { ScriptPlayer } from "./agent.js";
 import { closeSheetFocus, openSheetFocus, trapSheetTab } from "./ui-focus.js";
-import { PROVIDERS, generateImage, loadKey, providerById, saveKey } from "./ai.js";
+import { PROVIDERS, clearAllKeys, generateImage, loadKey, providerById, saveKey, storedKeyCount } from "./ai.js";
 import { saveBlob, exportDocument, fileName } from "./export.js";
 import { DEMO_NAME, demoPaper, demoScript } from "./demo.js";
 import {
@@ -172,7 +172,8 @@ function escapeHtml(value) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function paintRange(input) {
@@ -1171,9 +1172,9 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
         <button class="layer-eye${layer.visible ? " on" : ""}" type="button" aria-label="${layer.visible ? "Hide" : "Show"} ${escapeHtml(layer.name)}">${layer.visible ? ICONS.eye : ICONS.eyeOff}</button>
         <span class="layer-main">
           <span class="layer-name">${escapeHtml(layer.name)}</span>
-          <span class="layer-sub">${layer.type} · ${layer.blend}</span>
+          <span class="layer-sub">${escapeHtml(layer.type)} · ${escapeHtml(layer.blend)}</span>
         </span>
-        <span class="owner ${layer.owner}">${layer.owner === "ai" ? "AI" : "Human"}</span>
+        <span class="owner ${escapeHtml(layer.owner)}">${layer.owner === "ai" ? "AI" : "Human"}</span>
         <span class="layer-moves">
           <button class="layer-move" type="button" data-move="up" aria-label="Move ${escapeHtml(layer.name)} up" ${displayIndex === 0 || layer.locked ? "disabled" : ""}>↑</button>
           <button class="layer-move" type="button" data-move="down" aria-label="Move ${escapeHtml(layer.name)} down" ${displayIndex === displayLayers.length - 1 || layer.locked ? "disabled" : ""}>↓</button>
@@ -2189,6 +2190,14 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     $("ai-provider").append(option);
   }
 
+  function syncKeyStorage() {
+    const count = storedKeyCount();
+    $("ai-keys-state").textContent = count
+      ? `${count} provider ${count === 1 ? "key" : "keys"} stored in this browser's localStorage.`
+      : "No provider keys stored.";
+    $("ai-key-clear").disabled = count === 0;
+  }
+
   function syncProvider() {
     const provider = providerById($("ai-provider").value);
     $("ai-model").textContent = provider.model;
@@ -2206,6 +2215,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
         ? `A key is saved for ${provider.name} in this browser.`
         : `No key yet. It stays in this browser, never in the drawing.`;
     }
+    syncKeyStorage();
   }
 
   $("ai-provider").addEventListener("change", syncProvider);
@@ -2216,6 +2226,17 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     saveKey(provider.id, key);
     syncProvider();
     toast(key ? `Key saved for ${provider.name}.` : "Key removed.");
+  });
+
+  $("ai-key-clear").addEventListener("click", () => {
+    const removed = clearAllKeys();
+    $("ai-key").value = "";
+    syncProvider();
+    toast(
+      removed === 1
+        ? "Cleared 1 provider key."
+        : `Cleared ${removed} provider keys.`,
+    );
   });
 
   const suggestionRow = $("ai-suggestions");

@@ -63,13 +63,30 @@ export function tokenVar(ref) {
   return `var(--${String(ref).trim().slice(1).replace(/\./g, "-")})`;
 }
 
+// A token value reaches a CSS declaration in the editor and in every HTML
+// export. A value carrying `}`, `;`, a comment marker, url() or @import would end
+// the declaration and write its own rule, so a value shaped like that is dropped
+// rather than patched: half a broken colour is worse than none.
+function cssValue(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? `${value}px` : "";
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  if (/[;{}<>\\]|\/\*|\*\/|url\s*\(|expression\s*\(|@import|javascript:|data:text\/html/i.test(text)) {
+    return "";
+  }
+  return text.slice(0, 200);
+}
+
 export function tokenVars(tokens) {
   const parts = [];
   for (const [group, entries] of Object.entries(tokens || {})) {
     if (!entries || typeof entries !== "object") continue;
+    if (!/^[a-z0-9-]+$/i.test(group)) continue;
     for (const [name, value] of Object.entries(entries)) {
-      const prop = `--${group}-${name}`;
-      parts.push(`${prop}: ${typeof value === "number" ? `${value}px` : value}`);
+      if (!/^[a-z0-9-]+$/i.test(name)) continue;
+      const safe = cssValue(value);
+      if (!safe) continue;
+      parts.push(`--${group}-${name}: ${safe}`);
     }
   }
   return parts.join("; ");
@@ -78,7 +95,12 @@ export function tokenVars(tokens) {
 export function colorCss(value) {
   if (value === null || value === undefined) return "";
   if (isTokenRef(value)) return tokenVar(value);
-  return String(value);
+  // A colour reaches a declaration in the editor and in every export. Anything
+  // that is not a plain colour is dropped rather than written through, so a
+  // shared page cannot put its own `url()` or `}` into the stylesheet.
+  const text = String(value).trim();
+  if (!text || /[;{}<>\\]|\/\*|\*\/|url\s*\(|expression\s*\(|@import|javascript:/i.test(text)) return "";
+  return text.slice(0, 120);
 }
 
 export function dimCss(value) {
@@ -88,7 +110,8 @@ export function dimCss(value) {
   if (typeof value === "string") {
     const text = value.trim();
     if (/^-?\d/.test(text)) return `${round(Number.parseFloat(text))}px`;
-    return text;
+    if (/[;{}<>\\]|\/\*|\*\/|url\s*\(|expression\s*\(|@import|javascript:/i.test(text)) return "";
+    return text.slice(0, 80);
   }
   return "";
 }

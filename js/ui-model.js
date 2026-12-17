@@ -46,9 +46,25 @@ export const SCREEN_DEVICES = {
 };
 
 const NUMERIC_GROUPS = new Set(["space", "radius", "size"]);
+const MAX_NODE_DEPTH = 64;
+const TOKEN_PART_RE = /^[a-z0-9-]+$/i;
+const UNSAFE_TOKEN_KEYS = new Set([...Object.getOwnPropertyNames(Object.prototype), "prototype"]);
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const round2 = (value) => Math.round(value * 100) / 100;
+
+function isTokenPart(value) {
+  return typeof value === "string" && TOKEN_PART_RE.test(value) && !UNSAFE_TOKEN_KEYS.has(value);
+}
+
+function setOwn(object, key, value) {
+  Object.defineProperty(object, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
 
 function num(value, fallback) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -89,16 +105,19 @@ export function normalizeTokens(raw) {
   const tokens = defaultTokens();
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return tokens;
   for (const [group, entries] of Object.entries(raw)) {
+    if (!isTokenPart(group)) continue;
     if (!entries || typeof entries !== "object" || Array.isArray(entries)) continue;
+    if (!Object.prototype.hasOwnProperty.call(tokens, group)) setOwn(tokens, group, {});
+    const bucket = tokens[group];
+    if (!bucket || typeof bucket !== "object" || Array.isArray(bucket)) continue;
     const numeric = NUMERIC_GROUPS.has(group);
-    if (!tokens[group]) tokens[group] = {};
     for (const [name, value] of Object.entries(entries)) {
-      if (!/^[a-z0-9-]+$/i.test(name)) continue;
+      if (!isTokenPart(name)) continue;
       if (numeric) {
         const number = num(value, typeof value === "string" ? Number.parseFloat(value) : NaN);
-        if (Number.isFinite(number)) tokens[group][name] = round2(clamp(number, 0, 2000));
+        if (Number.isFinite(number)) setOwn(bucket, name, round2(clamp(number, 0, 2000)));
       } else if (typeof value === "string" && value.trim()) {
-        tokens[group][name] = value.trim();
+        setOwn(bucket, name, value.trim());
       }
     }
   }
@@ -109,7 +128,15 @@ export function normalizeTokens(raw) {
 export function resolveValue(tokens, value) {
   if (isTokenRef(value)) {
     const [group, name] = value.trim().slice(1).split(".");
-    const found = tokens && tokens[group] ? tokens[group][name] : undefined;
+    if (!isTokenPart(group) || !isTokenPart(name)) return value;
+    if (!tokens || typeof tokens !== "object" || !Object.prototype.hasOwnProperty.call(tokens, group)) {
+      return value;
+    }
+    const bucket = tokens[group];
+    if (!bucket || typeof bucket !== "object" || !Object.prototype.hasOwnProperty.call(bucket, name)) {
+      return value;
+    }
+    const found = bucket[name];
     return found === undefined ? value : found;
   }
   return value;
@@ -535,6 +562,8 @@ export function normalizeNode(input, options = {}) {
     throw new Error(message);
   });
   if (!input || typeof input !== "object" || Array.isArray(input)) fail("A node must be an object.");
+  const depth = Number.isFinite(options.depth) ? options.depth : 0;
+  if (depth > MAX_NODE_DEPTH) fail("Nodes are nested too deeply.");
   const type = String(input.type || "").toLowerCase();
   if (!UI_NODE_TYPES.includes(type)) {
     fail(`Unknown node type ${JSON.stringify(input.type ?? null)}. Use ${UI_NODE_TYPES.join(", ")}.`);
@@ -576,7 +605,7 @@ export function normalizeNode(input, options = {}) {
     const rawChildren = Array.isArray(input.children) ? input.children : [];
     rawChildren.forEach((rawChild, index) => {
       try {
-        node.children.push(normalizeNode(rawChild, { ...options, seen }));
+        node.children.push(normalizeNode(rawChild, { ...options, seen, depth: depth + 1 }));
       } catch (error) {
         if (options.strict) fail(`children[${index}]: ${error.message}`);
         console.warn("Screens dropped a node:", error.message);

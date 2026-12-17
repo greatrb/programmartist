@@ -3913,6 +3913,2049 @@ try {
     "links to hidden or missing screens are ignored in Presentation",
     linkTap.afterHidden === "link-source-screen" && linkTap.afterMissing === "link-source-screen",
   );
+
+  const historySetup = await page.evaluate(() => {
+    const store = window.screens.store;
+    const width = store.doc.canvas.width;
+    const height = store.doc.canvas.height;
+    store.change((draft) => {
+      draft.screens.push(
+        { id: "hist-a", name: "History A", width, height, background: "#ffffff", nodes: [] },
+        { id: "hist-b", name: "History B", width, height, background: "#f5f5f5", nodes: [] },
+        { id: "hist-c", name: "History C", width, height, background: "#eeeeee", nodes: [] },
+      );
+    }, { screen: true });
+    store.setActiveScreen("hist-a");
+    window.uiAgent.add({
+      type: "frame",
+      screenId: "hist-a",
+      id: "hist-a-to-b",
+      name: "Go to B",
+      rect: { x: 20, y: 20, w: 140, h: 60 },
+      style: { fill: "#ffffff" },
+    });
+    window.uiAgent.add({
+      type: "button",
+      screenId: "hist-a",
+      id: "hist-a-self",
+      name: "Self",
+      text: "Self",
+      rect: { x: 180, y: 20, w: 100, h: 44 },
+      style: { fill: "#ffffff", color: "#000000" },
+    });
+    window.uiAgent.add({
+      type: "button",
+      screenId: "hist-a",
+      id: "hist-a-hidden",
+      name: "Hidden",
+      text: "Hidden",
+      rect: { x: 20, y: 100, w: 140, h: 44 },
+      style: { fill: "#ffffff", color: "#000000" },
+    });
+    window.uiAgent.add({
+      type: "button",
+      screenId: "hist-a",
+      id: "hist-a-missing",
+      name: "Missing",
+      text: "Missing",
+      rect: { x: 180, y: 100, w: 100, h: 44 },
+      style: { fill: "#ffffff", color: "#000000" },
+    });
+    window.uiAgent.add({
+      type: "button",
+      screenId: "hist-b",
+      id: "hist-b-to-c",
+      name: "Go to C",
+      text: "Go",
+      rect: { x: 20, y: 20, w: 140, h: 44 },
+      style: { fill: "#ffffff", color: "#000000" },
+    });
+    store.change((draft) => {
+      const a = draft.screens.find((screen) => screen.id === "hist-a");
+      a.nodes.find((node) => node.id === "hist-a-to-b").linkScreenId = "hist-b";
+      a.nodes.find((node) => node.id === "hist-a-self").linkScreenId = "hist-a";
+      a.nodes.find((node) => node.id === "hist-a-hidden").linkScreenId = "link-hidden-screen";
+      a.nodes.find((node) => node.id === "hist-a-missing").linkScreenId = "no-such-screen";
+      const b = draft.screens.find((screen) => screen.id === "hist-b");
+      b.nodes.find((node) => node.id === "hist-b-to-c").linkScreenId = "hist-c";
+    }, { link: true });
+    return { width, height };
+  });
+
+  await page.evaluate(() => window.paint.presentation.open());
+  await page.waitForSelector("#presentation:not([hidden])", { timeout: 4000 });
+  const historyNav = await page.evaluate(() => {
+    const presentation = window.paint.presentation;
+    const store = window.screens.store;
+    const root = document.getElementById("presentation");
+    const canvas = document.getElementById("presentation-canvas");
+    const back = document.getElementById("presentation-back");
+    const prev = document.getElementById("presentation-prev");
+    const next = document.getElementById("presentation-next");
+    const closeButton = document.getElementById("presentation-close");
+    const nameEl = document.getElementById("presentation-screen-name");
+    const counter = document.getElementById("presentation-counter");
+
+    const pointFor = (screenId, nodeId) => {
+      const screen = store.doc.screens.find((item) => item.id === screenId);
+      const node = screen.nodes.find((item) => item.id === nodeId);
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: rect.left + ((node.rect.x + node.rect.w / 2) / screen.width) * rect.width,
+        y: rect.top + ((node.rect.y + node.rect.h / 2) / screen.height) * rect.height,
+      };
+    };
+    const tap = (screenId, nodeId) => {
+      const point = pointFor(screenId, nodeId);
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 61,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: point.x,
+        clientY: point.y,
+      };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", init));
+      canvas.dispatchEvent(new PointerEvent("pointerup", init));
+    };
+    const press = (key, init = {}) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const swipe = (fromX, toX) => {
+      root.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 62,
+          pointerType: "touch",
+          isPrimary: true,
+          clientX: fromX,
+          clientY: 300,
+        }),
+      );
+      root.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 62,
+          pointerType: "touch",
+          isPrimary: true,
+          clientX: toX,
+          clientY: 304,
+        }),
+      );
+    };
+    const state = () => ({
+      screenId: presentation.getScreenId(),
+      index: presentation.getIndex(),
+      counter: counter.textContent.trim(),
+      name: nameEl.textContent,
+      backDisabled: back.disabled,
+      backLabel: back.textContent.trim(),
+      backAria: back.getAttribute("aria-label") || "",
+      backTitle: back.getAttribute("title") || "",
+    });
+
+    const initial = state();
+    const backBeforePrev = back.parentElement === document.getElementById("presentation-pill") &&
+      back.nextElementSibling === prev;
+    const backVisible = getComputedStyle(back).display !== "none" && back.getBoundingClientRect().width > 0;
+    const activeBefore = store.activeScreenId;
+    const undoBefore = store.undoStack.length;
+    const docBefore = JSON.stringify(store.doc.screens);
+
+    tap("hist-a", "hist-a-hidden");
+    const afterHiddenTap = state();
+    tap("hist-a", "hist-a-missing");
+    const afterMissingTap = state();
+    tap("hist-a", "hist-a-self");
+    const afterSelfTap = state();
+
+    tap("hist-a", "hist-a-to-b");
+    const afterAb = state();
+    tap("hist-b", "hist-b-to-c");
+    const afterBc = state();
+    back.click();
+    const afterBack1 = state();
+    back.click();
+    const afterBack2 = state();
+    const activeAfter = store.activeScreenId;
+    const undoAfter = store.undoStack.length;
+    const docAfter = JSON.stringify(store.doc.screens);
+
+    closeButton.focus({ preventScroll: true });
+    tap("hist-a", "hist-a-to-b");
+    tap("hist-b", "hist-b-to-c");
+    const bsBefore = state();
+    const bs1Prevented = press("Backspace");
+    const bsAfter1 = state();
+    const bs2Prevented = press("Backspace");
+    const bsAfter2 = state();
+    const bsEmptyPrevented = press("Backspace");
+    const bsAfterEmpty = state();
+    const bsOpenAfterEmpty = presentation.isOpen();
+
+    tap("hist-a", "hist-a-to-b");
+    const editableBefore = state();
+    const input = document.createElement("input");
+    input.type = "text";
+    input.style.cssText = "position:fixed;left:0;top:0;opacity:0;pointer-events:none";
+    root.appendChild(input);
+    input.focus({ preventScroll: true });
+    const editablePrevented = press("Backspace");
+    const editableAfter = state();
+    input.remove();
+    closeButton.focus({ preventScroll: true });
+    const afterEditBackPrevented = press("Backspace");
+    const afterEditBack = state();
+
+    tap("hist-a", "hist-a-to-b");
+    const beforeNext = state();
+    next.click();
+    const afterNext = state();
+
+    presentation.close();
+    presentation.open();
+    tap("hist-a", "hist-a-to-b");
+    const closeBefore = state();
+    presentation.close();
+    presentation.open();
+    const afterCloseOpen = state();
+
+    tap("hist-a", "hist-a-to-b");
+    const beforePrev = state();
+    prev.click();
+    const afterPrev = state();
+
+    tap("hist-a", "hist-a-to-b");
+    const arrowPrevented = press("ArrowRight");
+    const afterArrow = state();
+
+    presentation.close();
+    presentation.open();
+    tap("hist-a", "hist-a-to-b");
+    const beforeSwipe = state();
+    swipe(260, 140);
+    const afterSwipe = state();
+
+    presentation.close();
+    presentation.open();
+    tap("hist-a", "hist-a-to-b");
+    tap("hist-b", "hist-b-to-c");
+    const reorderBefore = state();
+    store.change((draft) => {
+      const list = draft.screens;
+      const ai = list.findIndex((screen) => screen.id === "hist-a");
+      const bi = list.findIndex((screen) => screen.id === "hist-b");
+      [list[ai], list[bi]] = [list[bi], list[ai]];
+    }, { reorder: true });
+    const reorderAfterSwap = state();
+    back.click();
+    const reorderBack1 = state();
+    back.click();
+    const reorderBack2 = state();
+
+    presentation.close();
+    store.change((draft) => {
+      const list = draft.screens;
+      const ai = list.findIndex((screen) => screen.id === "hist-a");
+      const bi = list.findIndex((screen) => screen.id === "hist-b");
+      [list[ai], list[bi]] = [list[bi], list[ai]];
+    }, { reorder: true });
+    presentation.open();
+    tap("hist-a", "hist-a-to-b");
+    tap("hist-b", "hist-b-to-c");
+    const hideBefore = state();
+    store.change((draft) => {
+      draft.screens.find((screen) => screen.id === "hist-b").visible = false;
+    }, { screen: true });
+    const hideAfter = state();
+    back.click();
+    const hideBack = state();
+    store.change((draft) => {
+      draft.screens.find((screen) => screen.id === "hist-b").visible = true;
+    }, { screen: true });
+
+    tap("hist-a", "hist-a-to-b");
+    tap("hist-b", "hist-b-to-c");
+    const currentBefore = state();
+    store.change((draft) => {
+      draft.screens.find((screen) => screen.id === "hist-c").visible = false;
+    }, { screen: true });
+    const currentAfterHide = state();
+    back.click();
+    const currentBack = state();
+    store.change((draft) => {
+      draft.screens.find((screen) => screen.id === "hist-c").visible = true;
+    }, { screen: true });
+
+    tap("hist-a", "hist-a-to-b");
+    tap("hist-b", "hist-b-to-c");
+    const removeBefore = state();
+    store.change((draft) => {
+      draft.screens = draft.screens.filter((screen) => screen.id !== "hist-b");
+    }, { screen: true });
+    const removeAfter = state();
+    const docBeforeRemoveBack = JSON.stringify(store.doc.screens);
+    back.click();
+    const removeBack = state();
+    const docAfterRemoveBack = JSON.stringify(store.doc.screens);
+    presentation.close();
+
+    return {
+      initial,
+      backBeforePrev,
+      backVisible,
+      activeBefore,
+      activeAfter,
+      undoBefore,
+      undoAfter,
+      docBefore,
+      docAfter,
+      afterHiddenTap,
+      afterMissingTap,
+      afterSelfTap,
+      afterAb,
+      afterBc,
+      afterBack1,
+      afterBack2,
+      bsBefore,
+      bs1Prevented,
+      bsAfter1,
+      bs2Prevented,
+      bsAfter2,
+      bsEmptyPrevented,
+      bsAfterEmpty,
+      bsOpenAfterEmpty,
+      editableBefore,
+      editablePrevented,
+      editableAfter,
+      afterEditBackPrevented,
+      afterEditBack,
+      beforeNext,
+      afterNext,
+      closeBefore,
+      afterCloseOpen,
+      beforePrev,
+      afterPrev,
+      arrowPrevented,
+      afterArrow,
+      beforeSwipe,
+      afterSwipe,
+      reorderBefore,
+      reorderAfterSwap,
+      reorderBack1,
+      reorderBack2,
+      hideBefore,
+      hideAfter,
+      hideBack,
+      currentBefore,
+      currentAfterHide,
+      currentBack,
+      removeBefore,
+      removeAfter,
+      removeBack,
+      docBeforeRemoveBack,
+      docAfterRemoveBack,
+    };
+  });
+  check(
+    "Presentation's Back button sits in the pill, starts disabled and ignores self, hidden and missing links",
+    historyNav.backBeforePrev &&
+      historyNav.backVisible &&
+      historyNav.initial.backLabel === "Back" &&
+      /back/i.test(historyNav.initial.backAria) &&
+      /backspace/i.test(historyNav.initial.backTitle) &&
+      historyNav.initial.screenId === "hist-a" &&
+      historyNav.initial.backDisabled === true &&
+      historyNav.afterHiddenTap.screenId === "hist-a" &&
+      historyNav.afterHiddenTap.backDisabled === true &&
+      historyNav.afterMissingTap.screenId === "hist-a" &&
+      historyNav.afterMissingTap.backDisabled === true &&
+      historyNav.afterSelfTap.screenId === "hist-a" &&
+      historyNav.afterSelfTap.backDisabled === true,
+  );
+  check(
+    "Back returns through several Presentation link destinations and stops disabled at the first",
+    historyNav.afterAb.screenId === "hist-b" &&
+      historyNav.afterAb.name === "History B" &&
+      historyNav.afterAb.backDisabled === false &&
+      historyNav.afterBc.screenId === "hist-c" &&
+      historyNav.afterBc.name === "History C" &&
+      historyNav.afterBc.backDisabled === false &&
+      historyNav.afterBack1.screenId === "hist-b" &&
+      historyNav.afterBack1.name === "History B" &&
+      historyNav.afterBack1.backDisabled === false &&
+      historyNav.afterBack1.counter === historyNav.afterAb.counter &&
+      historyNav.afterBack2.screenId === "hist-a" &&
+      historyNav.afterBack2.name === historyNav.initial.name &&
+      historyNav.afterBack2.counter === historyNav.initial.counter &&
+      historyNav.afterBack2.backDisabled === true,
+  );
+  check(
+    "Back and link navigation never change the document, active screen or undo stack",
+    historyNav.activeBefore === "hist-a" &&
+      historyNav.activeAfter === "hist-a" &&
+      historyNav.undoBefore === historyNav.undoAfter &&
+      historyNav.docBefore === historyNav.docAfter,
+  );
+  check(
+    "Backspace walks back through Presentation links and is consumed when the viewer has focus",
+    historyNav.bsBefore.screenId === "hist-c" &&
+      historyNav.bsBefore.backDisabled === false &&
+      historyNav.bs1Prevented &&
+      historyNav.bsAfter1.screenId === "hist-b" &&
+      historyNav.bsAfter1.backDisabled === false &&
+      historyNav.bs2Prevented &&
+      historyNav.bsAfter2.screenId === "hist-a" &&
+      historyNav.bsAfter2.backDisabled === true,
+  );
+  check(
+    "Backspace does nothing with empty history and is ignored in editable fields",
+    historyNav.bsEmptyPrevented &&
+      historyNav.bsAfterEmpty.screenId === "hist-a" &&
+      historyNav.bsAfterEmpty.backDisabled === true &&
+      historyNav.bsOpenAfterEmpty &&
+      historyNav.editableBefore.screenId === "hist-b" &&
+      historyNav.editableBefore.backDisabled === false &&
+      !historyNav.editablePrevented &&
+      historyNav.editableAfter.screenId === "hist-b" &&
+      historyNav.editableAfter.backDisabled === false &&
+      historyNav.afterEditBackPrevented &&
+      historyNav.afterEditBack.screenId === "hist-a" &&
+      historyNav.afterEditBack.backDisabled === true,
+  );
+  check(
+    "Previous/Next, arrow keys, swipes and close/reopen clear Presentation link history",
+    historyNav.beforeNext.screenId === "hist-b" &&
+      historyNav.beforeNext.backDisabled === false &&
+      historyNav.afterNext.screenId === "hist-c" &&
+      historyNav.afterNext.backDisabled === true &&
+      historyNav.closeBefore.screenId === "hist-b" &&
+      historyNav.closeBefore.backDisabled === false &&
+      historyNav.afterCloseOpen.screenId === "hist-a" &&
+      historyNav.afterCloseOpen.backDisabled === true &&
+      historyNav.beforePrev.screenId === "hist-b" &&
+      historyNav.beforePrev.backDisabled === false &&
+      historyNav.afterPrev.screenId === "hist-a" &&
+      historyNav.afterPrev.backDisabled === true &&
+      historyNav.arrowPrevented &&
+      historyNav.afterArrow.screenId === "hist-c" &&
+      historyNav.afterArrow.backDisabled === true &&
+      historyNav.beforeSwipe.screenId === "hist-b" &&
+      historyNav.beforeSwipe.backDisabled === false &&
+      historyNav.afterSwipe.screenId === "hist-c" &&
+      historyNav.afterSwipe.backDisabled === true,
+  );
+  check(
+    "Back history follows screen IDs after screens are reordered in Presentation",
+    historyNav.reorderBefore.screenId === "hist-c" &&
+      historyNav.reorderBefore.backDisabled === false &&
+      historyNav.reorderAfterSwap.screenId === "hist-c" &&
+      historyNav.reorderAfterSwap.backDisabled === false &&
+      historyNav.reorderBack1.screenId === "hist-b" &&
+      historyNav.reorderBack1.backDisabled === false &&
+      historyNav.reorderBack2.screenId === "hist-a" &&
+      historyNav.reorderBack2.backDisabled === true,
+  );
+  check(
+    "Back skips entries that become hidden, current or missing",
+    historyNav.hideBefore.screenId === "hist-c" &&
+      historyNav.hideBefore.backDisabled === false &&
+      historyNav.hideAfter.screenId === "hist-c" &&
+      historyNav.hideAfter.backDisabled === false &&
+      historyNav.hideBack.screenId === "hist-a" &&
+      historyNav.hideBack.backDisabled === true &&
+      historyNav.currentBefore.screenId === "hist-c" &&
+      historyNav.currentBefore.backDisabled === false &&
+      historyNav.currentAfterHide.screenId === "hist-b" &&
+      historyNav.currentAfterHide.backDisabled === false &&
+      historyNav.currentBack.screenId === "hist-a" &&
+      historyNav.currentBack.backDisabled === true &&
+      historyNav.removeBefore.screenId === "hist-c" &&
+      historyNav.removeBefore.backDisabled === false &&
+      historyNav.removeAfter.screenId === "hist-c" &&
+      historyNav.removeAfter.backDisabled === false &&
+      historyNav.removeBack.screenId === "hist-a" &&
+      historyNav.removeBack.backDisabled === true &&
+      historyNav.docBeforeRemoveBack === historyNav.docAfterRemoveBack,
+  );
+
+  /* ------------------------------------------------------- presentation zoom */
+
+  await page.evaluate(() => {
+    const store = window.screens.store;
+    store.setActiveScreen("link-source-screen");
+    window.paint.presentation.open();
+  });
+  await page.waitForSelector("#presentation:not([hidden])", { timeout: 4000 });
+  const zoomNav = await page.evaluate(() => {
+    const presentation = window.paint.presentation;
+    const store = window.screens.store;
+    const root = document.getElementById("presentation");
+    const canvas = document.getElementById("presentation-canvas");
+    const fitButton = document.getElementById("presentation-zoom-fit");
+    const actualButton = document.getElementById("presentation-zoom-actual");
+    const doubleButton = document.getElementById("presentation-zoom-double");
+    const back = document.getElementById("presentation-back");
+    const closeButton = document.getElementById("presentation-close");
+    const zoomGroup = document.getElementById("presentation-zoom");
+
+    const state = () => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        screenId: presentation.getScreenId(),
+        index: presentation.getIndex(),
+        width: rect.width,
+        height: rect.height,
+        backingW: canvas.width,
+        backingH: canvas.height,
+        fitOn: fitButton.classList.contains("is-on"),
+        actualOn: actualButton.classList.contains("is-on"),
+        doubleOn: doubleButton.classList.contains("is-on"),
+        fitPressed: fitButton.getAttribute("aria-pressed"),
+        actualPressed: actualButton.getAttribute("aria-pressed"),
+        doublePressed: doubleButton.getAttribute("aria-pressed"),
+        backDisabled: back.disabled,
+      };
+    };
+    const tapLink = () => {
+      const screen = store.doc.screens.find((item) => item.id === "link-source-screen");
+      const node = screen.nodes.find((item) => item.id === "link-frame");
+      const rect = canvas.getBoundingClientRect();
+      const x = rect.left + ((node.rect.x + node.rect.w / 2) / screen.width) * rect.width;
+      const y = rect.top + ((node.rect.y + node.rect.h / 2) / screen.height) * rect.height;
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 91,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: x,
+        clientY: y,
+      };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", init));
+      canvas.dispatchEvent(new PointerEvent("pointerup", init));
+    };
+    const press = (key, init = {}) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const pinch = (startDistance, endDistance) => {
+      const firstId = 71;
+      const secondId = 72;
+      const event = (type, pointerId, clientX, target) =>
+        target.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            pointerId,
+            pointerType: "touch",
+            isPrimary: pointerId === firstId,
+            clientX,
+            clientY: 300,
+          }),
+        );
+      event("pointerdown", firstId, 300, root);
+      event("pointerdown", secondId, 300 + startDistance, root);
+      event("pointermove", secondId, 300 + endDistance, root);
+      const during = state();
+      event("pointerup", firstId, 300, root);
+      event("pointerup", secondId, 300 + endDistance, root);
+      return { during, after: state() };
+    };
+
+    const initial = state();
+    const zoomVisible =
+      getComputedStyle(zoomGroup).display !== "none" &&
+      fitButton.getBoundingClientRect().width > 0 &&
+      actualButton.getBoundingClientRect().width > 0 &&
+      doubleButton.getBoundingClientRect().width > 0;
+    const labels = {
+      fit: fitButton.textContent.trim(),
+      actual: actualButton.textContent.trim(),
+      double: doubleButton.textContent.trim(),
+    };
+    const docWidth = store.doc.canvas.width;
+    const docHeight = store.doc.canvas.height;
+    const activeBefore = store.activeScreenId;
+    const undoBefore = store.undoStack.length;
+    const docBefore = JSON.stringify(store.doc.screens);
+
+    tapLink();
+    const afterLink = state();
+    actualButton.click();
+    const afterActual = state();
+    doubleButton.click();
+    const afterDouble = state();
+    fitButton.click();
+    const afterFit = state();
+
+    closeButton.focus({ preventScroll: true });
+    const plusPrevented = press("+", { shiftKey: true });
+    const afterPlus = state();
+    const minusPrevented = press("-");
+    const afterMinus = state();
+
+    fitButton.click();
+    const beforePinch = state();
+    const pinchResult = pinch(200, 300);
+    const afterPinch = state();
+    const activeAfterZoom = store.activeScreenId;
+    const undoAfterZoom = store.undoStack.length;
+    const docAfterZoom = JSON.stringify(store.doc.screens);
+
+    back.click();
+    const afterBack = state();
+
+    doubleButton.click();
+    const beforeReset = state();
+    presentation.close();
+    presentation.open();
+    const afterReopen = state();
+    presentation.close();
+
+    return {
+      initial,
+      zoomVisible,
+      labels,
+      docWidth,
+      docHeight,
+      activeBefore,
+      undoBefore,
+      docBefore,
+      afterLink,
+      afterActual,
+      afterDouble,
+      afterFit,
+      plusPrevented,
+      afterPlus,
+      minusPrevented,
+      afterMinus,
+      beforePinch,
+      pinchResult,
+      afterPinch,
+      activeAfterZoom,
+      undoAfterZoom,
+      docAfterZoom,
+      afterBack,
+      beforeReset,
+      afterReopen,
+    };
+  });
+  check(
+    "Presentation has Fit, 100% and 2× zoom controls and starts at Fit",
+    zoomNav.zoomVisible &&
+      zoomNav.labels.fit === "Fit" &&
+      zoomNav.labels.actual === "100%" &&
+      zoomNav.labels.double === "2×" &&
+      zoomNav.initial.fitOn === true &&
+      zoomNav.initial.fitPressed === "true" &&
+      zoomNav.initial.actualOn === false &&
+      zoomNav.initial.doubleOn === false &&
+      zoomNav.initial.width > 0 &&
+      zoomNav.initial.screenId === "link-source-screen",
+  );
+  check(
+    "100% and 2× set the Presentation canvas to actual and double size, and Fit restores the fitted size",
+    zoomNav.afterActual.actualOn === true &&
+      zoomNav.afterActual.fitOn === false &&
+      zoomNav.afterActual.doubleOn === false &&
+      Math.abs(zoomNav.afterActual.width - zoomNav.docWidth) < 1.5 &&
+      Math.abs(zoomNav.afterActual.height - zoomNav.docHeight) < 1.5 &&
+      zoomNav.afterDouble.doubleOn === true &&
+      zoomNav.afterDouble.actualOn === false &&
+      Math.abs(zoomNav.afterDouble.width - zoomNav.docWidth * 2) < 2 &&
+      Math.abs(zoomNav.afterDouble.height - zoomNav.docHeight * 2) < 2 &&
+      zoomNav.afterFit.fitOn === true &&
+      zoomNav.afterFit.actualOn === false &&
+      zoomNav.afterFit.doubleOn === false &&
+      Math.abs(zoomNav.afterFit.width - zoomNav.initial.width) < 1.5 &&
+      Math.abs(zoomNav.afterFit.height - zoomNav.initial.height) < 1.5,
+  );
+  check(
+    "+ and − step the Presentation zoom and are consumed by the viewer",
+    zoomNav.plusPrevented &&
+      zoomNav.afterPlus.width > zoomNav.afterFit.width + 1 &&
+      zoomNav.afterPlus.fitOn === false &&
+      zoomNav.afterPlus.actualOn === false &&
+      zoomNav.afterPlus.doubleOn === false &&
+      zoomNav.minusPrevented &&
+      Math.abs(zoomNav.afterMinus.width - zoomNav.afterFit.width) < 2 &&
+      zoomNav.afterMinus.screenId === zoomNav.afterLink.screenId,
+  );
+  check(
+    "pinching two touch pointers zooms Presentation proportionally",
+    zoomNav.beforePinch.fitOn === true &&
+      zoomNav.pinchResult.during.width > zoomNav.beforePinch.width + 1 &&
+      Math.abs(zoomNav.pinchResult.during.width - zoomNav.beforePinch.width * 1.5) < 3 &&
+      zoomNav.pinchResult.during.fitOn === false &&
+      zoomNav.pinchResult.during.actualOn === false &&
+      zoomNav.pinchResult.during.doubleOn === false &&
+      Math.abs(zoomNav.pinchResult.after.width - zoomNav.pinchResult.during.width) < 1.5 &&
+      zoomNav.pinchResult.after.screenId === zoomNav.beforePinch.screenId &&
+      zoomNav.pinchResult.after.backDisabled === false,
+  );
+  check(
+    "zooming keeps the current screen, link history, document, active screen and undo stack",
+    zoomNav.afterLink.screenId === "link-target-screen" &&
+      zoomNav.afterActual.screenId === "link-target-screen" &&
+      zoomNav.afterDouble.screenId === "link-target-screen" &&
+      zoomNav.afterFit.screenId === "link-target-screen" &&
+      zoomNav.afterBack.screenId === "link-source-screen" &&
+      zoomNav.afterBack.backDisabled === true &&
+      zoomNav.activeBefore === "link-source-screen" &&
+      zoomNav.activeAfterZoom === "link-source-screen" &&
+      zoomNav.undoBefore === zoomNav.undoAfterZoom &&
+      zoomNav.docBefore === zoomNav.docAfterZoom,
+  );
+  check(
+    "closing Presentation resets zoom to Fit",
+    zoomNav.beforeReset.doubleOn === true &&
+      Math.abs(zoomNav.beforeReset.width - zoomNav.docWidth * 2) < 2 &&
+      zoomNav.afterReopen.fitOn === true &&
+      zoomNav.afterReopen.fitPressed === "true" &&
+      zoomNav.afterReopen.actualOn === false &&
+      zoomNav.afterReopen.doubleOn === false &&
+      Math.abs(zoomNav.afterReopen.width - zoomNav.initial.width) < 1.5 &&
+      zoomNav.afterReopen.screenId === "link-source-screen",
+  );
+
+  /* ---------------------------------------------- presentation link focus */
+
+  await page.evaluate(() => {
+    const store = window.screens.store;
+    store.setActiveScreen("link-source-screen");
+    window.paint.presentation.open();
+  });
+  await page.waitForSelector("#presentation:not([hidden])", { timeout: 4000 });
+  const linkFocus = await page.evaluate(() => {
+    const presentation = window.paint.presentation;
+    const store = window.screens.store;
+    const root = document.getElementById("presentation");
+    const stage = document.getElementById("presentation-stage");
+    const canvas = document.getElementById("presentation-canvas");
+    const closeButton = document.getElementById("presentation-close");
+    const back = document.getElementById("presentation-back");
+    const zoomDouble = document.getElementById("presentation-zoom-double");
+    const layer = document.getElementById("presentation-link-targets");
+
+    const targets = () => (layer ? [...layer.querySelectorAll(".presentation-link-target")] : []);
+    const press = (key, init = {}) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const activeState = () => {
+      const active = document.activeElement;
+      const link =
+        active instanceof HTMLElement && active.classList.contains("presentation-link-target") ? active : null;
+      const style = active instanceof HTMLElement ? getComputedStyle(active) : null;
+      return {
+        inside: Boolean(active && root.contains(active)),
+        isClose: active === closeButton,
+        isZoomDouble: active === zoomDouble,
+        nodeId: link ? link.dataset.nodeId || "" : "",
+        linkScreenId: link ? link.dataset.linkScreenId || "" : "",
+        ringVisible: Boolean(
+          style &&
+            style.outlineStyle !== "none" &&
+            parseFloat(style.outlineWidth) > 0 &&
+            style.outlineColor !== "rgba(0, 0, 0, 0)" &&
+            style.outlineColor !== "transparent",
+        ),
+        outlineWidth: style ? parseFloat(style.outlineWidth) || 0 : 0,
+      };
+    };
+    const state = () => ({
+      screenId: presentation.getScreenId(),
+      backDisabled: back.disabled,
+      targets: targets().length,
+      active: activeState(),
+    });
+
+    const docBefore = JSON.stringify(store.doc.screens);
+    const activeBefore = store.activeScreenId;
+    const undoBefore = store.undoStack.length;
+    const targetIds = targets().map((button) => button.dataset.nodeId || "");
+    const targetLabels = targets().map((button) => button.getAttribute("aria-label") || "");
+    const layerInsideStage = Boolean(stage && layer && stage.contains(layer));
+    const overlayMode = Boolean(
+      layer &&
+        getComputedStyle(layer).position === "absolute" &&
+        getComputedStyle(layer).pointerEvents === "none" &&
+        targets().every((button) => getComputedStyle(button).pointerEvents === "none"),
+    );
+
+    closeButton.focus({ preventScroll: true });
+    const initial = state();
+    const tabFirstPrevented = press("Tab");
+    const first = state();
+    const firstButton = targets()[0];
+    const canvasRect = canvas.getBoundingClientRect();
+    const source = store.doc.screens.find((screen) => screen.id === "link-source-screen");
+    const sourceNode = source.nodes.find((node) => node.id === "link-frame");
+    const ringRect = firstButton.getBoundingClientRect();
+    const expectedRect = {
+      left: canvasRect.left + (sourceNode.rect.x / source.width) * canvasRect.width,
+      top: canvasRect.top + (sourceNode.rect.y / source.height) * canvasRect.height,
+      width: (sourceNode.rect.w / source.width) * canvasRect.width,
+      height: (sourceNode.rect.h / source.height) * canvasRect.height,
+    };
+    const ringGeometry = {
+      aligned:
+        Math.abs(ringRect.left - expectedRect.left) < 2 &&
+        Math.abs(ringRect.top - expectedRect.top) < 2 &&
+        Math.abs(ringRect.width - expectedRect.width) < 2 &&
+        Math.abs(ringRect.height - expectedRect.height) < 2,
+      overCanvas:
+        ringRect.width > 0 &&
+        ringRect.height > 0 &&
+        ringRect.left >= canvasRect.left - 1 &&
+        ringRect.top >= canvasRect.top - 1 &&
+        ringRect.right <= canvasRect.right + 1 &&
+        ringRect.bottom <= canvasRect.bottom + 1,
+    };
+
+    const tabSecondPrevented = press("Tab");
+    const second = state();
+    const shiftTabPrevented = press("Tab", { shiftKey: true });
+    const shiftBack = state();
+
+    closeButton.focus({ preventScroll: true });
+    const wrapBackPrevented = press("Tab", { shiftKey: true });
+    const wrapBack = state();
+    const wrapForwardPrevented = press("Tab");
+    const wrapForward = state();
+
+    const frameTarget = targets()[0];
+    frameTarget.focus({ preventScroll: true });
+    const frameRing = activeState().ringVisible;
+    const enterPrevented = press("Enter");
+    const afterEnter = state();
+    const docAfterEnter = JSON.stringify(store.doc.screens);
+    const activeAfterEnter = store.activeScreenId;
+    const undoAfterEnter = store.undoStack.length;
+
+    back.click();
+    const afterBack = state();
+    const buttonTarget = targets()[1];
+    buttonTarget.focus({ preventScroll: true });
+    const spacePrevented = press(" ");
+    const afterSpace = state();
+    back.click();
+
+    const hiddenTarget = targets()[2];
+    hiddenTarget.focus({ preventScroll: true });
+    const hiddenRing = activeState().ringVisible;
+    const hiddenEnterPrevented = press("Enter");
+    const afterHiddenEnter = state();
+    const tabAfterHiddenPrevented = press("Tab");
+    const afterTabHidden = state();
+    const missingEnterPrevented = press("Enter");
+    const afterMissingEnter = state();
+
+    const docAfter = JSON.stringify(store.doc.screens);
+    const activeAfter = store.activeScreenId;
+    const undoAfter = store.undoStack.length;
+    presentation.close();
+
+    return {
+      targetIds,
+      targetLabels,
+      layerInsideStage,
+      overlayMode,
+      initial,
+      tabFirstPrevented,
+      first,
+      ringGeometry,
+      tabSecondPrevented,
+      second,
+      shiftTabPrevented,
+      shiftBack,
+      wrapBackPrevented,
+      wrapBack,
+      wrapForwardPrevented,
+      wrapForward,
+      frameRing,
+      enterPrevented,
+      afterEnter,
+      spacePrevented,
+      afterSpace,
+      afterBack,
+      hiddenRing,
+      hiddenEnterPrevented,
+      afterHiddenEnter,
+      tabAfterHiddenPrevented,
+      afterTabHidden,
+      missingEnterPrevented,
+      afterMissingEnter,
+      docBefore,
+      docAfterEnter,
+      docAfter,
+      activeBefore,
+      activeAfterEnter,
+      activeAfter,
+      undoBefore,
+      undoAfterEnter,
+      undoAfter,
+    };
+  });
+  check(
+    "Presentation puts linked frames and buttons in the keyboard order with a ring over the canvas",
+    linkFocus.layerInsideStage &&
+      linkFocus.overlayMode &&
+      linkFocus.targetIds.join(",") === "link-frame,link-button,link-hidden-button,link-missing-button" &&
+      linkFocus.targetLabels.every((label) => /link/i.test(label)) &&
+      linkFocus.initial.targets === 4 &&
+      linkFocus.initial.active.isClose === true &&
+      linkFocus.tabFirstPrevented &&
+      linkFocus.first.active.nodeId === "link-frame" &&
+      linkFocus.first.active.linkScreenId === "link-target-screen" &&
+      linkFocus.first.active.inside === true &&
+      linkFocus.first.active.ringVisible === true &&
+      linkFocus.first.active.outlineWidth >= 3 &&
+      linkFocus.ringGeometry.aligned &&
+      linkFocus.ringGeometry.overCanvas &&
+      linkFocus.tabSecondPrevented &&
+      linkFocus.second.active.nodeId === "link-button" &&
+      linkFocus.second.active.ringVisible === true &&
+      linkFocus.shiftTabPrevented &&
+      linkFocus.shiftBack.active.nodeId === "link-frame",
+  );
+  check(
+    "Tab and Shift+Tab wrap inside the Presentation viewer",
+    linkFocus.wrapBackPrevented &&
+      linkFocus.wrapBack.active.isZoomDouble === true &&
+      linkFocus.wrapBack.active.inside === true &&
+      linkFocus.wrapForwardPrevented &&
+      linkFocus.wrapForward.active.isClose === true &&
+      linkFocus.wrapForward.active.inside === true,
+  );
+  check(
+    "Enter and Space follow a focused link, and focus stays inside the viewer",
+    linkFocus.frameRing === true &&
+      linkFocus.enterPrevented &&
+      linkFocus.afterEnter.screenId === "link-target-screen" &&
+      linkFocus.afterEnter.backDisabled === false &&
+      linkFocus.afterEnter.targets === 0 &&
+      linkFocus.afterEnter.active.inside === true &&
+      linkFocus.afterEnter.active.isClose === true &&
+      linkFocus.spacePrevented &&
+      linkFocus.afterSpace.screenId === "link-target-screen" &&
+      linkFocus.afterSpace.backDisabled === false &&
+      linkFocus.afterSpace.active.inside === true &&
+      linkFocus.afterSpace.active.isClose === true &&
+      linkFocus.afterBack.screenId === "link-source-screen" &&
+      linkFocus.afterBack.backDisabled === true &&
+      linkFocus.afterBack.active.inside === true,
+  );
+  check(
+    "focused links to hidden or missing screens stay put, while Tab skips to the next link",
+    linkFocus.hiddenRing === true &&
+      linkFocus.hiddenEnterPrevented &&
+      linkFocus.afterHiddenEnter.screenId === "link-source-screen" &&
+      linkFocus.afterHiddenEnter.backDisabled === true &&
+      linkFocus.afterHiddenEnter.active.nodeId === "link-hidden-button" &&
+      linkFocus.afterHiddenEnter.active.ringVisible === true &&
+      linkFocus.tabAfterHiddenPrevented &&
+      linkFocus.afterTabHidden.active.nodeId === "link-missing-button" &&
+      linkFocus.missingEnterPrevented &&
+      linkFocus.afterMissingEnter.screenId === "link-source-screen" &&
+      linkFocus.afterMissingEnter.backDisabled === true &&
+      linkFocus.afterMissingEnter.active.nodeId === "link-missing-button" &&
+      linkFocus.afterMissingEnter.active.inside === true,
+  );
+  check(
+    "keyboard focus never changes the document, active screen or undo stack",
+    linkFocus.docBefore === linkFocus.docAfterEnter &&
+      linkFocus.docBefore === linkFocus.docAfter &&
+      linkFocus.activeBefore === linkFocus.activeAfterEnter &&
+      linkFocus.activeBefore === linkFocus.activeAfter &&
+      linkFocus.undoBefore === linkFocus.undoAfterEnter &&
+      linkFocus.undoBefore === linkFocus.undoAfter,
+  );
+
+  /* -------------------------------------------- swipe-down closes Present */
+
+  const swipeClose = await page.evaluate(() => {
+    const presentation = window.paint.presentation;
+    const store = window.screens.store;
+    const root = document.getElementById("presentation");
+    const stage = document.getElementById("presentation-stage");
+    const canvas = document.getElementById("presentation-canvas");
+    const footer = document.querySelector(".presentation-foot");
+    const back = document.getElementById("presentation-back");
+    const closeButton = document.getElementById("presentation-close");
+    const zoomDouble = document.getElementById("presentation-zoom-double");
+    const topbar = document.querySelector(".topbar");
+
+    const state = () => ({
+      open: presentation.isOpen(),
+      hidden: root.hidden,
+      screenId: presentation.getScreenId(),
+      index: presentation.getIndex(),
+      backDisabled: back.disabled,
+      mode: document.body.dataset.mode,
+      bodyClass: document.body.classList.contains("presentation-open"),
+      topbarVisible: getComputedStyle(topbar).visibility !== "hidden",
+      doubleOn: zoomDouble.classList.contains("is-on"),
+    });
+    const swipe = (target, fromX, fromY, toX, toY, pointerId) => {
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        pointerId,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: fromX,
+        clientY: fromY,
+      };
+      target.dispatchEvent(new PointerEvent("pointerdown", init));
+      target.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: toX, clientY: toY }));
+    };
+    const tapLink = () => {
+      const screen = store.doc.screens.find((item) => item.id === "link-source-screen");
+      const node = screen.nodes.find((item) => item.id === "link-frame");
+      const rect = canvas.getBoundingClientRect();
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 93,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: rect.left + ((node.rect.x + node.rect.w / 2) / screen.width) * rect.width,
+        clientY: rect.top + ((node.rect.y + node.rect.h / 2) / screen.height) * rect.height,
+      };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", init));
+      canvas.dispatchEvent(new PointerEvent("pointerup", init));
+    };
+
+    store.setActiveScreen("link-source-screen");
+    presentation.open();
+    const opened = state();
+    const activeBefore = store.activeScreenId;
+    const undoBefore = store.undoStack.length;
+    const docBefore = JSON.stringify(store.doc.screens);
+    tapLink();
+    const afterLink = state();
+
+    swipe(stage, 220, 120, 220, 240, 95);
+    const afterDown = state();
+    const activeAfter = store.activeScreenId;
+    const undoAfter = store.undoStack.length;
+    const docAfter = JSON.stringify(store.doc.screens);
+
+    store.setActiveScreen("link-target-screen");
+    presentation.open();
+    const reopenedOnTarget = state();
+    presentation.close();
+    store.setActiveScreen("link-source-screen");
+
+    presentation.open();
+    const beforeHorizontal = state();
+    swipe(stage, 260, 180, 140, 185, 96);
+    const afterHorizontal = state();
+    swipe(stage, 220, 240, 220, 120, 97);
+    const afterUp = state();
+    swipe(footer, 220, 120, 220, 240, 98);
+    const afterFooter = state();
+    zoomDouble.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 99,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 10,
+        clientY: 10,
+      }),
+    );
+    zoomDouble.dispatchEvent(
+      new PointerEvent("pointerup", {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 99,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 10,
+        clientY: 12,
+      }),
+    );
+    const afterButtonPointer = state();
+    zoomDouble.click();
+    const afterButton = state();
+    closeButton.click();
+    const closed = state();
+
+    return {
+      opened,
+      afterLink,
+      afterDown,
+      activeBefore,
+      activeAfter,
+      undoBefore,
+      undoAfter,
+      docBefore,
+      docAfter,
+      reopenedOnTarget,
+      beforeHorizontal,
+      afterHorizontal,
+      afterUp,
+      afterFooter,
+      afterButtonPointer,
+      afterButton,
+      closed,
+    };
+  });
+  check(
+    "a vertical swipe down on the Presentation stage closes the viewer and returns to the mode it came from",
+    swipeClose.opened.open &&
+      swipeClose.afterLink.screenId === "link-target-screen" &&
+      swipeClose.afterLink.backDisabled === false &&
+      swipeClose.afterDown.open === false &&
+      swipeClose.afterDown.hidden === true &&
+      swipeClose.afterDown.bodyClass === false &&
+      swipeClose.afterDown.topbarVisible === true &&
+      swipeClose.afterDown.mode === swipeClose.opened.mode,
+  );
+  check(
+    "closing by a swipe down clears link history and leaves the page untouched",
+    swipeClose.reopenedOnTarget.open === true &&
+      swipeClose.reopenedOnTarget.screenId === "link-target-screen" &&
+      swipeClose.reopenedOnTarget.backDisabled === true &&
+      swipeClose.activeBefore === swipeClose.activeAfter &&
+      swipeClose.undoBefore === swipeClose.undoAfter &&
+      swipeClose.docBefore === swipeClose.docAfter,
+  );
+  check(
+    "horizontal swipes still move between screens, while vertical up and footer swipes do not close",
+    swipeClose.beforeHorizontal.open === true &&
+      swipeClose.afterHorizontal.open === true &&
+      swipeClose.afterHorizontal.hidden === false &&
+      swipeClose.afterHorizontal.index !== swipeClose.beforeHorizontal.index &&
+      swipeClose.afterHorizontal.screenId !== swipeClose.beforeHorizontal.screenId &&
+      swipeClose.afterUp.open === true &&
+      swipeClose.afterUp.index === swipeClose.afterHorizontal.index &&
+      swipeClose.afterUp.screenId === swipeClose.afterHorizontal.screenId &&
+      swipeClose.afterFooter.open === true &&
+      swipeClose.afterFooter.index === swipeClose.afterHorizontal.index &&
+      swipeClose.afterFooter.screenId === swipeClose.afterHorizontal.screenId,
+  );
+  check(
+    "tapping a Presentation button still clicks without starting a swipe",
+    swipeClose.afterButtonPointer.open === true &&
+      swipeClose.afterButtonPointer.screenId === swipeClose.afterFooter.screenId &&
+      swipeClose.afterButtonPointer.doubleOn === false &&
+      swipeClose.afterButton.open === true &&
+      swipeClose.afterButton.screenId === swipeClose.afterFooter.screenId &&
+      swipeClose.afterButton.doubleOn === true &&
+      swipeClose.closed.open === false &&
+      swipeClose.closed.hidden === true,
+  );
+
+  /* -------------------------------------------- Presentation link labels */
+
+  const linkHint = await page.evaluate(() => {
+    const presentation = window.paint.presentation;
+    const store = window.screens.store;
+    const root = document.getElementById("presentation");
+    const stage = document.getElementById("presentation-stage");
+    const canvas = document.getElementById("presentation-canvas");
+    const header = document.querySelector(".presentation-head");
+    const closeButton = document.getElementById("presentation-close");
+    const hint = document.getElementById("presentation-link-hint");
+    const layer = document.getElementById("presentation-link-targets");
+
+    const targets = () => (layer ? [...layer.querySelectorAll(".presentation-link-target")] : []);
+    const targetFor = (nodeId) => targets().find((button) => button.dataset.nodeId === nodeId) || null;
+    const move = (target, clientX, clientY) => {
+      target.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 120,
+          pointerType: "mouse",
+          isPrimary: true,
+          clientX,
+          clientY,
+        }),
+      );
+    };
+    const hoverNode = (nodeId) => {
+      const button = targetFor(nodeId);
+      const rect = button.getBoundingClientRect();
+      move(canvas, rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height };
+    };
+    const hintState = () => {
+      const rect = hint ? hint.getBoundingClientRect() : null;
+      const stageRect = stage.getBoundingClientRect();
+      const style = hint ? getComputedStyle(hint) : null;
+      return {
+        hidden: hint ? hint.hidden : true,
+        text: hint ? hint.textContent : "",
+        insideStage: Boolean(stage && hint && stage.contains(hint)),
+        inStageRect: Boolean(
+          rect &&
+            rect.left >= stageRect.left - 0.5 &&
+            rect.top >= stageRect.top - 0.5 &&
+            rect.right <= stageRect.right + 0.5 &&
+            rect.bottom <= stageRect.bottom + 0.5,
+        ),
+        pointerEvents: style ? style.pointerEvents : "",
+        position: style ? style.position : "",
+        width: rect ? rect.width : 0,
+        height: rect ? rect.height : 0,
+        top: rect ? rect.top : 0,
+        bottom: rect ? rect.bottom : 0,
+        ariaHidden: hint ? hint.getAttribute("aria-hidden") || "" : "",
+      };
+    };
+    const activeNodeId = () => {
+      const active = document.activeElement;
+      return active instanceof HTMLElement ? active.dataset.nodeId || "" : "";
+    };
+
+    store.setActiveScreen("link-source-screen");
+    presentation.open();
+    const docBefore = JSON.stringify(store.doc.screens);
+    const activeBefore = store.activeScreenId;
+    const undoBefore = store.undoStack.length;
+    closeButton.focus({ preventScroll: true });
+    const initial = hintState();
+    const overlayMode = Boolean(
+      hint &&
+        stage &&
+        stage.contains(hint) &&
+        getComputedStyle(hint).position === "absolute" &&
+        getComputedStyle(hint).pointerEvents === "none" &&
+        hint.getAttribute("aria-hidden") === "true",
+    );
+
+    const visibleRect = hoverNode("link-frame");
+    const hoverVisible = hintState();
+    hoverNode("link-hidden-button");
+    const hoverHidden = hintState();
+    hoverNode("link-missing-button");
+    const hoverMissing = hintState();
+    move(header, 2, 2);
+    const hoverOutside = hintState();
+
+    const frameButton = targetFor("link-frame");
+    frameButton.focus({ preventScroll: true });
+    const focusVisible = hintState();
+    const focusVisibleNode = activeNodeId();
+    const hiddenButton = targetFor("link-hidden-button");
+    hiddenButton.focus({ preventScroll: true });
+    const focusHidden = hintState();
+    const missingButton = targetFor("link-missing-button");
+    missingButton.focus({ preventScroll: true });
+    const focusMissing = hintState();
+    closeButton.focus({ preventScroll: true });
+    const focusClose = hintState();
+
+    frameButton.focus({ preventScroll: true });
+    hoverNode("link-hidden-button");
+    const focusOverHover = hintState();
+    move(header, 2, 2);
+    const focusAfterLeave = hintState();
+    closeButton.focus({ preventScroll: true });
+    const afterBlur = hintState();
+
+    const docAfter = JSON.stringify(store.doc.screens);
+    const activeAfter = store.activeScreenId;
+    const undoAfter = store.undoStack.length;
+    const closedHint = (() => {
+      presentation.close();
+      return hintState();
+    })();
+    return {
+      overlayMode,
+      initial,
+      visibleRect,
+      hoverVisible,
+      hoverHidden,
+      hoverMissing,
+      hoverOutside,
+      focusVisible,
+      focusVisibleNode,
+      focusHidden,
+      focusMissing,
+      focusClose,
+      focusOverHover,
+      focusAfterLeave,
+      afterBlur,
+      closedHint,
+      docBefore,
+      docAfter,
+      activeBefore,
+      activeAfter,
+      undoBefore,
+      undoAfter,
+    };
+  });
+  check(
+    "hovering a linked frame or button shows a small overlay naming the destination screen",
+    linkHint.overlayMode &&
+      linkHint.initial.hidden === true &&
+      linkHint.hoverVisible.hidden === false &&
+      linkHint.hoverVisible.text === "Link Target" &&
+      linkHint.hoverVisible.insideStage === true &&
+      linkHint.hoverVisible.inStageRect === true &&
+      linkHint.hoverVisible.width > 0 &&
+      linkHint.hoverVisible.height > 0 &&
+      (linkHint.hoverVisible.bottom <= linkHint.visibleRect.top + 1 ||
+        linkHint.hoverVisible.top >= linkHint.visibleRect.bottom - 1) &&
+      linkHint.hoverOutside.hidden === true,
+  );
+  check(
+    "hidden destinations are labelled hidden, missing destinations show no label, and leaving hides it",
+    linkHint.hoverHidden.hidden === false &&
+      linkHint.hoverHidden.text === "Hidden" &&
+      linkHint.hoverMissing.hidden === true &&
+      linkHint.hoverMissing.text === "" &&
+      linkHint.hoverOutside.hidden === true,
+  );
+  check(
+    "keyboard focus shows the same label without changing the document, active screen or undo stack",
+    linkHint.focusVisible.hidden === false &&
+      linkHint.focusVisible.text === "Link Target" &&
+      linkHint.focusVisibleNode === "link-frame" &&
+      linkHint.focusHidden.hidden === false &&
+      linkHint.focusHidden.text === "Hidden" &&
+      linkHint.focusMissing.hidden === true &&
+      linkHint.focusClose.hidden === true &&
+      linkHint.focusOverHover.hidden === false &&
+      linkHint.focusOverHover.text === "Link Target" &&
+      linkHint.focusAfterLeave.hidden === false &&
+      linkHint.focusAfterLeave.text === "Link Target" &&
+      linkHint.afterBlur.hidden === true &&
+      linkHint.closedHint.hidden === true &&
+      linkHint.docBefore === linkHint.docAfter &&
+      linkHint.activeBefore === linkHint.activeAfter &&
+      linkHint.undoBefore === linkHint.undoAfter,
+  );
+
+  /* ------------------------------------------------- collaboration links */
+
+  await page.evaluate(() => window.setAppMode("paint"));
+  await page.evaluate(() => window.paint.room.open());
+  await page.waitForFunction(
+    () => location.hash.includes("room=") && document.getElementById("share-link-input")?.value.includes("#room="),
+    null,
+    { timeout: 6000 },
+  );
+  const shareLinkValue = await page.evaluate(() => document.getElementById("share-link-input").value);
+  const ownerRoom = await page.evaluate(() => ({
+    roomId: window.paint.room.current(),
+    active: window.paint.live.isActive(),
+    name: window.paint.live.getPresence ? "owner" : "",
+  }));
+  check(
+    "creating a share link puts the room in the address and offers the full link to copy",
+    Boolean(ownerRoom.roomId) && shareLinkValue.includes(`#room=${encodeURIComponent(ownerRoom.roomId)}`) && ownerRoom.active,
+  );
+
+  const secondContext = await browser.newContext();
+  const secondPage = await secondContext.newPage();
+  const secondErrors = [];
+  secondPage.on("pageerror", (error) => secondErrors.push(error.message));
+  secondPage.on("console", (message) => {
+    if (message.type() === "error") secondErrors.push(message.text());
+  });
+  await secondPage.goto(shareLinkValue, { waitUntil: "load" });
+  await secondPage.waitForFunction(() => window.paintReady === true, null, { timeout: 20000 });
+  await secondPage.waitForSelector("#join-dialog.open", { timeout: 6000 });
+  const joinOnTop = await secondPage.evaluate(() => {
+    const dialog = document.getElementById("join-dialog");
+    const start = document.getElementById("start-screen");
+    const title = dialog.querySelector(".sheet-title");
+    const rect = title.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return {
+      startHidden: Boolean(start && start.hidden),
+      hitInsideDialog: Boolean(hit && dialog.contains(hit)),
+    };
+  });
+  check(
+    "a room link skips the start screen and puts the join dialog on top",
+    joinOnTop.startHidden && joinOnTop.hitInsideDialog,
+  );
+  await secondPage.fill("#join-name-input", "Rae");
+  await secondPage.click('#join-form button[type="submit"]');
+  await secondPage.waitForFunction(
+    () => window.paint.room.current() && window.paint.live.isActive(),
+    null,
+    { timeout: 8000 },
+  );
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll(".presence-line")].some(
+        (el) => !el.hidden && /owner and Rae/.test(el.textContent),
+      ),
+    null,
+    { timeout: 10000 },
+  );
+  const ownerLive = await page.evaluate(() => window.paint.live.isActive());
+  const joinedState = await secondPage.evaluate(() => ({
+    roomId: window.paint.room.current(),
+    liveActive: window.paint.live.isActive(),
+    paintName: localStorage.getItem("paint.painterName"),
+    dialogHidden: document.getElementById("join-dialog").getAttribute("aria-hidden"),
+  }));
+  check(
+    "opening the link asks for a name, joins the same page, connects live and shows owner and Rae",
+    joinedState.roomId === ownerRoom.roomId &&
+      joinedState.liveActive &&
+      ownerLive &&
+      joinedState.paintName === "Rae" &&
+      joinedState.dialogHidden === "true",
+  );
+
+  const strokeBefore = await secondPage.evaluate(() => window.paint.store.doc.strokes.length);
+  await page.evaluate(() => {
+    window.paintAgent.stroke({
+      points: [
+        [120, 120],
+        [260, 260],
+      ],
+      color: "#c73e1d",
+      width: 14,
+    });
+  });
+  await secondPage.waitForFunction(
+    (before) => window.paint.store.doc.strokes.length > before,
+    strokeBefore,
+    { timeout: 8000 },
+  );
+  check(
+    "a paint stroke made by the owner arrives live on the joined page",
+    (await secondPage.evaluate(() => window.paint.store.doc.strokes.length)) > strokeBefore,
+  );
+
+  await secondPage.evaluate(() => {
+    window.setAppMode("builder");
+    const screenId = window.paint.store.activeScreenId;
+    window.uiAgent.add({
+      type: "text",
+      screenId,
+      id: "live-node",
+      name: "Live node",
+      text: "Live",
+      rect: { x: 10, y: 10, w: 100, h: 30 },
+      style: { color: "$color.ink" },
+    });
+    window.paint.store.change((doc) => {
+      const screen = doc.screens.find((item) => item.id === screenId);
+      const node = screen && screen.nodes.find((item) => item.id === "live-node");
+      if (node) node.rect.x = 70;
+    });
+  });
+  await page.waitForFunction(
+    () => window.paint.store.doc.screens.flatMap((screen) => screen.nodes).some((node) => node.id === "live-node" && node.rect.x === 70),
+    null,
+    { timeout: 8000 },
+  );
+  const nodeFromOwner = await page.evaluate(() => {
+    const node = window.paint.store.doc.screens.flatMap((screen) => screen.nodes).find((item) => item.id === "live-node");
+    return node ? node.rect.x : -1;
+  });
+  check("a node moved in Screens by Rae arrives live on the owner's page", nodeFromOwner === 70);
+
+  const beforeUndo = await page.evaluate(() => ({
+    strokes: window.paint.store.doc.strokes.length,
+    undo: window.paint.store.undoStack.length,
+  }));
+  await page.evaluate(() => window.paint.store.undo());
+  await page.waitForFunction(
+    (before) => window.paint.store.doc.strokes.length < before,
+    beforeUndo.strokes,
+    { timeout: 8000 },
+  );
+  const afterUndo = await page.evaluate(() => ({
+    strokes: window.paint.store.doc.strokes.length,
+    nodeX: window.paint.store.doc.screens.flatMap((screen) => screen.nodes).find((node) => node.id === "live-node")?.rect.x,
+  }));
+  check(
+    "the owner's undo takes back only the owner's stroke, not Rae's node",
+    afterUndo.strokes < beforeUndo.strokes && afterUndo.nodeX === 70,
+  );
+
+  const beforeReload = await secondPage.evaluate(() => localStorage.getItem("paint.painterName"));
+  await secondPage.reload({ waitUntil: "load" });
+  await secondPage.waitForFunction(() => window.paintReady === true, null, { timeout: 20000 });
+  await secondPage.waitForSelector("#join-dialog.open", { timeout: 6000 });
+  const rememberedName = await secondPage.inputValue("#join-name-input");
+  await secondPage.click('#join-form button[type="submit"]');
+  await secondPage.waitForFunction(
+    () => window.paint.room.current() && window.paint.live.isActive(),
+    null,
+    { timeout: 8000 },
+  );
+  check(
+    "reloading the link offers the remembered name and rejoins as Rae",
+    beforeReload === "Rae" && rememberedName === "Rae",
+  );
+
+  await secondContext.close();
+  for (const error of secondErrors) pageErrors.push(error);
+
+  /* ------------------------------------------------- view-only share links */
+
+  await page.evaluate(() => window.paint.room.leave());
+  await page.waitForFunction(() => !window.paint.room.current(), null, { timeout: 6000 });
+  await page.click("#paint-share-btn");
+  await page.waitForSelector("#sheet-share.open", { timeout: 6000 });
+  const shareChoices = await page.evaluate(() => {
+    const select = document.getElementById("share-access");
+    const panel = document.getElementById("share-create-panel");
+    return {
+      createVisible: Boolean(panel && !panel.hidden),
+      options: select ? [...select.options].map((option) => option.value) : [],
+    };
+  });
+  check(
+    "the Share sheet offers an edit link and a view-only link before a room exists",
+    shareChoices.createVisible &&
+      shareChoices.options.includes("edit") &&
+      shareChoices.options.includes("view"),
+  );
+  await page.selectOption("#share-access", "view");
+  await page.click("#share-create-page");
+  await page.waitForFunction(
+    () => {
+      const input = document.getElementById("share-link-input");
+      const id = window.paint.room.current();
+      return Boolean(
+        id &&
+          input &&
+          input.value.includes("#room=") &&
+          !input.value.includes(`#room=${encodeURIComponent(id)}`),
+      );
+    },
+    null,
+    { timeout: 8000 },
+  );
+  const viewShare = await page.evaluate(() => ({
+    editId: window.paint.room.current(),
+    hash: location.hash,
+    link: document.getElementById("share-link-input").value,
+    status: document.getElementById("share-status")?.textContent || "",
+    note: document.getElementById("share-note")?.textContent || "",
+    access: window.paint.room.access(),
+    readOnly: window.paint.isReadOnly(),
+    liveActive: window.paint.live.isActive(),
+  }));
+  const viewId = decodeURIComponent((viewShare.link.split("#room=")[1] || "").split("&")[0]);
+
+  check(
+    "choosing view-only makes a separate view link while the owner keeps the edit capability",
+    Boolean(viewShare.editId) &&
+      viewId.length >= 20 &&
+      viewId !== viewShare.editId &&
+      viewShare.hash.includes(`#room=${encodeURIComponent(viewShare.editId)}`) &&
+      viewShare.link.includes(`#room=${encodeURIComponent(viewId)}`) &&
+      viewShare.access === "view" &&
+      !viewShare.readOnly &&
+      viewShare.liveActive &&
+      /view/i.test(viewShare.status) &&
+      /view/i.test(viewShare.note),
+  );
+
+  const viewContext = await browser.newContext();
+  const viewPage = await viewContext.newPage();
+  const viewErrors = [];
+  viewPage.on("pageerror", (error) => viewErrors.push(error.message));
+  viewPage.on("console", (message) => {
+    if (message.type() === "error") viewErrors.push(message.text());
+  });
+  await viewPage.goto(viewShare.link, { waitUntil: "load" });
+  await viewPage.waitForFunction(() => window.paintReady === true, null, { timeout: 20000 });
+  await viewPage.waitForSelector("#join-dialog.open", { timeout: 6000 });
+  const viewJoinDialog = await viewPage.evaluate(() => ({
+    count: document.getElementById("join-room-count")?.textContent || "",
+    button: document.querySelector('#join-form button[type="submit"]')?.textContent || "",
+  }));
+  check(
+    "a view-only link says it is view only in the join dialog before joining",
+    /view only/i.test(viewJoinDialog.count) && /^View the page$/i.test(viewJoinDialog.button),
+  );
+  await viewPage.fill("#join-name-input", "Vee");
+  await viewPage.click('#join-form button[type="submit"]');
+  await viewPage.waitForFunction(
+    () =>
+      window.paint.room.current() &&
+      window.paint.live.isActive() &&
+      window.paint.room.isReadOnly() &&
+      window.paint.isReadOnly(),
+    null,
+    { timeout: 10000 },
+  );
+  await viewPage.waitForFunction(
+    () => {
+      const root = document.getElementById("presentation");
+      return Boolean(
+        root &&
+          !root.hidden &&
+          window.paint.presentation.isOpen() &&
+          window.paint.presentation.isLocked(),
+      );
+    },
+    null,
+    { timeout: 8000 },
+  );
+  await viewPage.waitForFunction(
+    () => {
+      const presence = document.getElementById("presentation-presence");
+      return Boolean(presence && !presence.hidden && /owner and Vee/.test(presence.textContent || ""));
+    },
+    null,
+    { timeout: 10000 },
+  );
+  const viewState = await viewPage.evaluate(() => {
+    const store = window.paint.store;
+    const presentation = window.paint.presentation;
+    const closeButton = document.getElementById("presentation-close");
+    const presence = document.getElementById("presentation-presence");
+    const dock = document.querySelector(".paint-dock");
+    const actions = document.querySelector(".topbar-actions");
+    const beforeName = store.doc.name;
+    let errorText = "";
+    try {
+      store.change((doc) => {
+        doc.name = "Viewer edit";
+      });
+    } catch (error) {
+      errorText = error.message || "";
+    }
+    return {
+      roomId: window.paint.room.current(),
+      roomReadOnly: window.paint.room.isReadOnly(),
+      paintReadOnly: window.paint.isReadOnly(),
+      liveReadOnly: window.paint.live.isReadOnly(),
+      storeReadOnly: store.readOnly,
+      bodyReadOnly: document.body.dataset.readOnly || "",
+      readOnlyClass: document.body.classList.contains("read-only-room"),
+      presentationOpen: presentation.isOpen(),
+      presentationLocked: presentation.isLocked(),
+      closeHidden: Boolean(closeButton && closeButton.hidden),
+      presenceText: presence ? presence.textContent : "",
+      dockHidden: Boolean(dock && getComputedStyle(dock).display === "none"),
+      actionsHidden: Boolean(actions && getComputedStyle(actions).display === "none"),
+      docUnchanged: store.doc.name === beforeName,
+      errorText,
+    };
+  });
+  check(
+    "a visitor opening the view link joins read-only, lands in the locked Presentation viewer and cannot change the page",
+    viewState.roomId === viewId &&
+      viewState.roomReadOnly &&
+      viewState.paintReadOnly &&
+      viewState.liveReadOnly &&
+      viewState.storeReadOnly &&
+      viewState.bodyReadOnly === "true" &&
+      viewState.readOnlyClass &&
+      viewState.presentationOpen &&
+      viewState.presentationLocked &&
+      viewState.closeHidden &&
+      /owner and Vee/.test(viewState.presenceText) &&
+      viewState.dockHidden &&
+      viewState.actionsHidden &&
+      viewState.docUnchanged &&
+      /view-only/i.test(viewState.errorText),
+  );
+
+  await viewPage.keyboard.press("Escape");
+  const viewAfterEscape = await viewPage.evaluate(() => ({
+    open: window.paint.presentation.isOpen(),
+    locked: window.paint.presentation.isLocked(),
+  }));
+  check(
+    "Escape leaves the locked view-only Presentation viewer open",
+    viewAfterEscape.open && viewAfterEscape.locked,
+  );
+
+  const viewStrokeBefore = await viewPage.evaluate(() => window.paint.store.doc.strokes.length);
+  await page.evaluate(() => {
+    window.paintAgent.stroke({
+      points: [
+        [180, 180],
+        [320, 320],
+      ],
+      color: "#1e4f8a",
+      width: 12,
+    });
+  });
+  await viewPage.waitForFunction(
+    (before) => window.paint.store.doc.strokes.length > before,
+    viewStrokeBefore,
+    { timeout: 8000 },
+  );
+  check(
+    "a stroke from the owner still arrives live in the view-only viewer",
+    (await viewPage.evaluate(() => window.paint.store.doc.strokes.length)) > viewStrokeBefore,
+  );
+
+  /* ------------------------------------------------- revoke and expiry */
+
+  const expiryState = await page.evaluate(() => {
+    const expiry = document.getElementById("share-expiry");
+    return {
+      sheetOpen: document.getElementById("sheet-share").classList.contains("open"),
+      expiryText: expiry ? expiry.textContent : "",
+      expiryHidden: Boolean(expiry && expiry.hidden),
+      revokeButton: Boolean(document.getElementById("share-revoke")),
+      roomId: window.paint.room.current(),
+    };
+  });
+  check(
+    "the Share sheet shows when the link will expire and offers Revoke link",
+    expiryState.sheetOpen &&
+      expiryState.revokeButton &&
+      !expiryState.expiryHidden &&
+      /expires/i.test(expiryState.expiryText) &&
+      Boolean(expiryState.roomId),
+  );
+
+  const ownerId = expiryState.roomId;
+  const cancelDialog = new Promise((resolve) => {
+    page.once("dialog", (dialog) => {
+      const message = dialog.message();
+      dialog.dismiss().then(() => resolve(message), () => resolve(message));
+    });
+  });
+  await page.click("#share-revoke");
+  const cancelPrompt = await cancelDialog;
+  const afterCancel = await page.evaluate(async (id) => {
+    const response = await fetch(`/api/rooms/${encodeURIComponent(id)}`, { cache: "no-store" });
+    return {
+      status: response.status,
+      roomId: window.paint.room.current(),
+      sheetOpen: document.getElementById("sheet-share").classList.contains("open"),
+      liveActive: window.paint.live.isActive(),
+    };
+  }, ownerId);
+  check(
+    "cancelling the revoke confirmation keeps the room and its stream",
+    /revoke/i.test(cancelPrompt) &&
+      afterCancel.status === 200 &&
+      afterCancel.roomId === ownerId &&
+      afterCancel.sheetOpen &&
+      afterCancel.liveActive,
+  );
+
+  const ownerBeforeRevoke = await page.evaluate(() => ({
+    strokes: window.paint.store.doc.strokes.length,
+    name: window.paint.store.doc.name,
+  }));
+  const viewBeforeRevoke = await viewPage.evaluate(() => ({
+    strokes: window.paint.store.doc.strokes.length,
+    name: window.paint.store.doc.name,
+  }));
+  const revokeDialog = new Promise((resolve) => {
+    page.once("dialog", (dialog) => {
+      const message = dialog.message();
+      dialog.accept().then(() => resolve(message), () => resolve(message));
+    });
+  });
+  await page.click("#share-revoke");
+  const revokePrompt = await revokeDialog;
+  await page.waitForFunction(
+    () => !window.paint.room.current() && !window.paint.live.isActive(),
+    null,
+    { timeout: 8000 },
+  );
+  const ownerAfterRevoke = await page.evaluate(async (ids) => {
+    const statuses = {};
+    for (const [key, id] of Object.entries(ids)) {
+      const response = await fetch(`/api/rooms/${encodeURIComponent(id)}`, { cache: "no-store" });
+      statuses[key] = response.status;
+    }
+    return {
+      roomId: window.paint.room.current(),
+      liveActive: window.paint.live.isActive(),
+      readOnly: window.paint.isReadOnly(),
+      hash: location.hash,
+      sheetOpen: document.getElementById("sheet-share").classList.contains("open"),
+      strokes: window.paint.store.doc.strokes.length,
+      name: window.paint.store.doc.name,
+      statuses,
+    };
+  }, { edit: ownerId, view: viewId });
+  check(
+    "revoking deletes the room, closes the share sheet and keeps the owner's local page",
+    /revoke/i.test(revokePrompt) &&
+      !ownerAfterRevoke.roomId &&
+      !ownerAfterRevoke.liveActive &&
+      !ownerAfterRevoke.readOnly &&
+      !ownerAfterRevoke.hash.includes("room=") &&
+      !ownerAfterRevoke.sheetOpen &&
+      ownerAfterRevoke.strokes === ownerBeforeRevoke.strokes &&
+      ownerAfterRevoke.name === ownerBeforeRevoke.name &&
+      ownerAfterRevoke.statuses.edit === 404 &&
+      ownerAfterRevoke.statuses.view === 404,
+  );
+
+  await viewPage.waitForFunction(
+    () =>
+      !window.paint.room.current() &&
+      !window.paint.presentation.isOpen() &&
+      !window.paint.isReadOnly() &&
+      !window.paint.room.isReadOnly(),
+    null,
+    { timeout: 8000 },
+  );
+  const viewAfterRevoke = await viewPage.evaluate(() => ({
+    roomId: window.paint.room.current(),
+    liveActive: window.paint.live.isActive(),
+    liveReadOnly: window.paint.live.isReadOnly(),
+    paintReadOnly: window.paint.isReadOnly(),
+    roomReadOnly: window.paint.room.isReadOnly(),
+    storeReadOnly: window.paint.store.readOnly,
+    presentationOpen: window.paint.presentation.isOpen(),
+    presentationLocked: window.paint.presentation.isLocked(),
+    bodyReadOnly: document.body.dataset.readOnly || "",
+    hash: location.hash,
+    strokes: window.paint.store.doc.strokes.length,
+    name: window.paint.store.doc.name,
+  }));
+  check(
+    "revoking ends an open stream and returns the view-only viewer to an unlocked local page",
+    !viewAfterRevoke.roomId &&
+      !viewAfterRevoke.liveActive &&
+      !viewAfterRevoke.liveReadOnly &&
+      !viewAfterRevoke.paintReadOnly &&
+      !viewAfterRevoke.roomReadOnly &&
+      !viewAfterRevoke.storeReadOnly &&
+      !viewAfterRevoke.presentationOpen &&
+      !viewAfterRevoke.presentationLocked &&
+      viewAfterRevoke.bodyReadOnly === "" &&
+      !viewAfterRevoke.hash.includes("room=") &&
+      viewAfterRevoke.strokes === viewBeforeRevoke.strokes &&
+      viewAfterRevoke.name === viewBeforeRevoke.name,
+  );
+
+  await viewContext.close();
+  for (const error of viewErrors) pageErrors.push(error);
+
+  /* --------------------------------------------- passphrase-protected rooms */
+
+  await page.evaluate(() => {
+    document.getElementById("paint-share-btn").click();
+    document.getElementById("share-passphrase").value = "studio secret";
+  });
+  await page.click("#share-create-page");
+  await page.waitForFunction(
+    () => {
+      const panel = document.getElementById("share-room-panel");
+      return panel && panel.hidden === false && document.getElementById("share-link-input").value.includes("#room=");
+    },
+    null,
+    { timeout: 10000 },
+  );
+  const ownerKey = await page.evaluate(() => ({
+    link: document.getElementById("share-link-input").value,
+    room: window.paint.room.current(),
+    note: document.getElementById("share-status").textContent,
+    hash: location.hash,
+    stored: JSON.stringify({ ...localStorage }),
+    docName: window.paint.store.doc.name,
+  }));
+  check(
+    "the Share sheet creates a passphrase-protected room without the secret ever reaching the link or storage",
+    ownerKey.room &&
+      !ownerKey.link.includes("studio secret") &&
+      !ownerKey.hash.includes("studio secret") &&
+      !ownerKey.stored.includes("studio secret") &&
+      /passphrase/i.test(ownerKey.note),
+  );
+
+  const keyContext = await browser.newContext();
+  const keyPage = await keyContext.newPage();
+  const keyErrors = [];
+  keyPage.on("pageerror", (error) => keyErrors.push(error.message));
+  keyPage.on("console", (message) => {
+    if (message.type() === "error") keyErrors.push(message.text());
+  });
+  await keyPage.goto(ownerKey.link, { waitUntil: "load" });
+  await keyPage.waitForFunction(() => window.paintReady === true, null, { timeout: 20000 });
+  await keyPage.waitForSelector("#join-dialog.open", { timeout: 6000 });
+  const joinPrompt = await keyPage.evaluate(() => ({
+    title: document.getElementById("join-room-name").textContent,
+    fieldVisible: document.getElementById("join-passphrase-field").hidden === false,
+    hash: location.hash,
+  }));
+  check(
+    "a protected link asks for the passphrase at the join prompt",
+    joinPrompt.fieldVisible && !joinPrompt.hash.includes("studio secret") && /protected|passphrase/i.test(joinPrompt.title),
+  );
+
+  await keyPage.fill("#join-name-input", "Rae");
+  await keyPage.fill("#join-passphrase", "wrong guess");
+  await keyPage.click('#join-form button[type="submit"]');
+  await keyPage.waitForFunction(
+    () => /passphrase/i.test(document.getElementById("join-status").textContent || ""),
+    null,
+    { timeout: 8000 },
+  );
+  const refused = await keyPage.evaluate(() => ({
+    status: document.getElementById("join-status").textContent,
+    stillOpen: document.getElementById("join-dialog").classList.contains("open"),
+    joined: window.paint.room.current(),
+  }));
+  check(
+    "a wrong passphrase refuses the join in place with a clear message",
+    refused.stillOpen && !refused.joined && /passphrase/i.test(refused.status),
+  );
+
+  await keyPage.fill("#join-passphrase", "studio secret");
+  await keyPage.click('#join-form button[type="submit"]');
+  await keyPage.waitForFunction(
+    (id) =>
+      window.paint.room.current() === id &&
+      document.getElementById("join-dialog").getAttribute("aria-hidden") === "true",
+    ownerKey.room,
+    { timeout: 15000 },
+  );
+  const joinedKey = await keyPage.evaluate((id) => ({
+    room: window.paint.room.current(),
+    live: window.paint.live.isActive(),
+    liveReadOnly: window.paint.live.isReadOnly(),
+    readOnly: window.paint.isReadOnly(),
+    hash: location.hash,
+    stored: JSON.stringify({ ...localStorage }),
+    name: window.paint.store.doc.name,
+  }), ownerKey.room);
+  check(
+    "the right passphrase joins the protected room live and editable, and the secret stays out of storage",
+    joinedKey.room === ownerKey.room &&
+      joinedKey.live &&
+      !joinedKey.liveReadOnly &&
+      !joinedKey.readOnly &&
+      !joinedKey.hash.includes("studio secret") &&
+      !joinedKey.stored.includes("studio secret") &&
+      joinedKey.name === ownerKey.docName,
+  );
+
+  const keyStrokeBefore = await keyPage.evaluate(() => window.paint.store.doc.strokes.length);
+  await page.evaluate(() => {
+    window.paintAgent.stroke({
+      points: [
+        [40, 40],
+        [90, 90],
+      ],
+      size: 6,
+      color: "#aa2244",
+    });
+  });
+  await keyPage.waitForFunction(
+    (before) => window.paint.store.doc.strokes.length > before,
+    keyStrokeBefore,
+    { timeout: 10000 },
+  );
+  await page.waitForFunction(
+    () => {
+      const line = document.querySelector(".presence-line");
+      return line && !line.hidden && line.textContent.includes("Rae");
+    },
+    null,
+    { timeout: 10000 },
+  );
+  const streamed = await keyPage.evaluate(() => ({
+    strokes: window.paint.store.doc.strokes.length,
+    name: window.paint.store.doc.name,
+  }));
+  check(
+    "a protected room streams the owner's strokes and presence to a keyed viewer",
+    streamed.strokes > keyStrokeBefore && streamed.name === ownerKey.docName,
+  );
+
+  await keyPage.evaluate(() => window.paint.room.leave());
+  await keyContext.close();
+  for (const error of keyErrors) pageErrors.push(error);
+  await page.evaluate(() => window.paint.room.leave());
+  await page.waitForFunction(() => !window.paint.room.current(), null, { timeout: 8000 });
+
+  /* --------------------------------------------------- clear Ask AI keys */
+
+  const keysStroke = await page.evaluate(() => {
+    window.paintAgent.stroke({
+      points: [
+        [60, 60],
+        [90, 90],
+      ],
+      size: 8,
+      color: "#2244aa",
+    });
+    return {
+      strokes: window.paint.store.doc.strokes.length,
+      undoDepth: window.paint.store.undoStack.length,
+    };
+  });
+
+  const keyPanel = await page.evaluate(() => {
+    localStorage.setItem("paint.key.google", "test-google-key");
+    localStorage.setItem("paint.key.openai", "test-openai-key");
+    localStorage.setItem("paint.recentColors", '["#123456"]');
+    document.getElementById("btn-ai").click();
+    return {
+      open: document.getElementById("sheet-ai").getAttribute("aria-hidden") === "false",
+      warning: document.getElementById("ai-key-storage").textContent,
+      storedLine: document.getElementById("ai-keys-state").textContent,
+      clearEnabled: !document.getElementById("ai-key-clear").disabled,
+      keyValue: document.getElementById("ai-key").value,
+      keyLine: document.getElementById("ai-key-state").textContent,
+    };
+  });
+  check(
+    "the Ask AI panel warns that keys live in localStorage, says how many are stored and offers Clear keys",
+    keyPanel.open &&
+      keyPanel.warning.includes("localStorage") &&
+      keyPanel.warning.includes("scripts on this origin") &&
+      keyPanel.storedLine.includes("2 provider keys stored") &&
+      keyPanel.clearEnabled &&
+      keyPanel.keyValue === "test-google-key" &&
+      keyPanel.keyLine.includes("A key is saved for Google"),
+  );
+
+  const cleared = await page.evaluate(() => {
+    document.getElementById("ai-key-clear").click();
+    return {
+      keysLeft: Object.keys(localStorage).filter((name) => name.startsWith("paint.key.")),
+      recentLeft: localStorage.getItem("paint.recentColors"),
+      storedLine: document.getElementById("ai-keys-state").textContent,
+      clearDisabled: document.getElementById("ai-key-clear").disabled,
+      keyValue: document.getElementById("ai-key").value,
+      keyLine: document.getElementById("ai-key-state").textContent,
+    };
+  });
+  check(
+    "Clear keys removes every provider key, leaves other storage alone and disables itself",
+    cleared.keysLeft.length === 0 &&
+      cleared.recentLeft === '["#123456"]' &&
+      cleared.storedLine.includes("No provider keys stored") &&
+      cleared.clearDisabled &&
+      cleared.keyValue === "" &&
+      cleared.keyLine.includes("No key yet"),
+  );
+
+  const afterClear = await page.evaluate(() => ({
+    strokes: window.paint.store.doc.strokes.length,
+    undoDepth: window.paint.store.undoStack.length,
+    canUndo: window.paint.store.canUndo,
+  }));
+  check(
+    "clearing keys never touches the page or its undo stack",
+    afterClear.strokes === keysStroke.strokes &&
+      afterClear.undoDepth === keysStroke.undoDepth &&
+      afterClear.canUndo === (keysStroke.undoDepth > 0),
+  );
+
 } catch (error) {
   failed += 1;
   console.log(`FAIL  the run stopped: ${error.message}`);

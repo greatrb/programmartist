@@ -58,6 +58,39 @@ export function saveKey(providerId, key) {
   }
 }
 
+/** How many provider keys are stored under the key prefix. */
+export function storedKeyCount() {
+  try {
+    let count = 0;
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const name = localStorage.key(index);
+      if (name && name.startsWith(KEY_PREFIX)) count += 1;
+    }
+    return count;
+  } catch (error) {
+    return 0;
+  }
+}
+
+/**
+ * Remove every provider key from localStorage. Only keys under the prefix go:
+ * the page, its undo stack and the rest of this browser's storage are untouched.
+ * Returns how many keys were removed.
+ */
+export function clearAllKeys() {
+  try {
+    const names = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const name = localStorage.key(index);
+      if (name && name.startsWith(KEY_PREFIX)) names.push(name);
+    }
+    for (const name of names) localStorage.removeItem(name);
+    return names.length;
+  } catch (error) {
+    return 0;
+  }
+}
+
 function messageOf(json) {
   if (!json) return "";
   if (typeof json.error === "string") return json.error;

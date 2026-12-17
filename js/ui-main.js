@@ -40,7 +40,8 @@ function escapeHtml(value) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 const MAX_LOCAL_IMAGE_INPUT = 12 * 1024 * 1024;
@@ -433,7 +434,12 @@ export function initUiBuilder({
       : false;
     const availW = Math.max(140, stage.clientWidth - 32);
     const availH = Math.max(140, stage.clientHeight - 64);
-    const remoteSelections = sync ? sync.getRemoteSelections() : [];
+    const remoteSelections = [
+      ...(sync ? sync.getRemoteSelections() : []),
+      ...(window.paint && window.paint.live && typeof window.paint.live.getRemoteSelections === "function"
+        ? window.paint.live.getRemoteSelections()
+        : []),
+    ];
     const visibleScreens = doc.screens.filter((screen) => screen.visible !== false);
     const visibleIds = new Set(visibleScreens.map((screen) => screen.id));
     for (const [id, info] of [...boardShells.entries()]) {
@@ -468,12 +474,12 @@ export function initUiBuilder({
     }
     syncChrome();
     syncZoom();
-    if (sync) {
-      sync.setSelection(
-        selectedNodeId
-          ? { mode: "builder", screenId: store.activeScreenId, nodeId: selectedNodeId }
-          : null,
-      );
+    const remoteSelection = selectedNodeId
+      ? { mode: "builder", screenId: store.activeScreenId, nodeId: selectedNodeId }
+      : null;
+    if (sync) sync.setSelection(remoteSelection);
+    if (window.paint && window.paint.live && typeof window.paint.live.setSelection === "function") {
+      window.paint.live.setSelection(remoteSelection);
     }
     if (scrollToActive && activeBoard) {
       scrollToActive = false;
@@ -489,7 +495,12 @@ export function initUiBuilder({
     const info = boardShells.get(screen.id);
     if (!info) return;
     const selectedLocked = selectedNodeId ? nodeLockInfo(screen, selectedNodeId).locked : false;
-    const remoteSelections = sync ? sync.getRemoteSelections() : [];
+    const remoteSelections = [
+      ...(sync ? sync.getRemoteSelections() : []),
+      ...(window.paint && window.paint.live && typeof window.paint.live.getRemoteSelections === "function"
+        ? window.paint.live.getRemoteSelections()
+        : []),
+    ];
     mountBoardShell(
       doc,
       screen,
@@ -3035,6 +3046,9 @@ export function initUiBuilder({
     openFind() {
       openSheet("sheet-find");
     },
+    closeSheet() {
+      closeSheet();
+    },
     show() {
       root.hidden = false;
       renderScreens();
@@ -3042,6 +3056,9 @@ export function initUiBuilder({
     hide() {
       root.hidden = true;
       if (sync) sync.setSelection(null);
+      if (window.paint && window.paint.live && typeof window.paint.live.setSelection === "function") {
+        window.paint.live.setSelection(null);
+      }
       closeSheet();
     },
     refresh() {

@@ -1,0 +1,36 @@
+version: 2
+updates:
+  # The only dependency that runs during the checks.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      # Playwright and its browser build move together; one pull request is
+      # easier to review than four that must land at once.
+      playwright:
+        patterns:
+          - "playwright"
+          - "@playwright/*"
+    commit-message:
+      prefix: "deps"
+
+  # The base image is pinned by digest, so an update arrives as a digest change.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "docker"
+
+  # A workflow action pinned to a tag can be repointed; this keeps the pinned
+  # commit SHAs current instead of pinned-and-forgotten.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"

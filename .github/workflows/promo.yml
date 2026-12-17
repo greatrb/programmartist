@@ -8,8 +8,10 @@ on:
       - "promo/**"
       - ".github/workflows/promo.yml"
 
+# Read-only at the top level. Only the one step that commits the rendered film
+# gets `contents: write`, so no other step can push to the repository.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: promo-render
@@ -19,16 +21,19 @@ jobs:
   render:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 22
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
         with:
           python-version: "3.11"
 
@@ -36,7 +41,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Install Node dependencies
-        run: npm install
+        run: npm ci --ignore-scripts
 
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
@@ -44,6 +49,8 @@ jobs:
       - name: Install Piper TTS
         run: pip install piper-tts
 
+      # A script read from the repository is data, not a command: the files are
+      # a known list and each is parsed in turn.
       - name: Check the promo scripts parse
         run: |
           for f in promo/*.mjs promo/capture/*.mjs promo/audio/*.mjs; do
@@ -56,7 +63,7 @@ jobs:
         run: node promo/render.mjs
 
       - name: Upload the promo files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
         with:
           name: promo-video
           overwrite: true

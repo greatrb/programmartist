@@ -9,6 +9,7 @@
 // Layers that hold an eraser are flattened to a picture in SVG and PDF, because
 // an eraser erases pixels and a path cannot say what it removed.
 
+import { BLENDS } from "./document.js";
 import { ensureImages, getLoadedImage, itemsOfLayer, pressureScale, renderDocument, renderLayerToCanvas, renderToCanvas } from "./renderer.js";
 import { layoutScreen, lockedUiRects, resolveValue } from "./ui-model.js";
 import { chooseExportScreen, drawUiPageOnCanvas } from "./ui-underlay.js";
@@ -247,12 +248,12 @@ function strokeToSvg(stroke, filters) {
   const points = stroke.points;
   if (points.length === 1) {
     const radius = Math.max(0.4, exportWidth(stroke) / 2);
-    return `<circle cx="${fmt(points[0].x)}" cy="${fmt(points[0].y)}" r="${fmt(radius)}" fill="${stroke.color}" fill-opacity="${fmt(exportAlpha(stroke))}"/>`;
+    return `<circle cx="${fmt(points[0].x)}" cy="${fmt(points[0].y)}" r="${fmt(radius)}" fill="${escapeXml(stroke.color)}" fill-opacity="${fmt(exportAlpha(stroke))}"/>`;
   }
   const width = exportWidth(stroke);
   const alpha = exportAlpha(stroke);
   if (width <= 0.05 && stroke.fill) {
-    return `<path d="${pathData(points, true)}" fill="${stroke.fill}" fill-opacity="${fmt(stroke.opacity)}"/>`;
+    return `<path d="${pathData(points, true)}" fill="${escapeXml(stroke.fill)}" fill-opacity="${fmt(stroke.opacity)}"/>`;
   }
   let filter = "";
   if (stroke.tool === "airbrush" || stroke.tool === "watercolor") {
@@ -263,9 +264,9 @@ function strokeToSvg(stroke, filters) {
     filter = ` filter="url(#${filters.get(bucket)})"`;
   }
   const fill = stroke.fill
-    ? ` fill="${stroke.fill}" fill-opacity="${fmt(stroke.opacity)}"`
+    ? ` fill="${escapeXml(stroke.fill)}" fill-opacity="${fmt(stroke.opacity)}"`
     : ` fill="none"`;
-  return `<path d="${pathData(points, stroke.closed)}"${fill} stroke="${stroke.color}" stroke-width="${fmt(Math.max(0.3, width))}" stroke-opacity="${fmt(alpha)}" stroke-linecap="round" stroke-linejoin="round"${filter}/>`;
+  return `<path d="${pathData(points, stroke.closed)}"${fill} stroke="${escapeXml(stroke.color)}" stroke-width="${fmt(Math.max(0.3, width))}" stroke-opacity="${fmt(alpha)}" stroke-linecap="round" stroke-linejoin="round"${filter}/>`;
 }
 
 export async function exportSVG(doc, options = {}) {
@@ -284,7 +285,15 @@ export async function exportSVG(doc, options = {}) {
 
     const style =
       layer.opacity < 1 || layer.blend !== "normal"
-        ? ` style="opacity:${fmt(layer.opacity)};mix-blend-mode:${layer.blend}"`
+        ? ` style="opacity:${fmt(layer.opacity)}${
+            // A remote op can write any string into a layer's blend, so only a
+            // known blend name may reach the style attribute: an unknown value
+            // is dropped rather than written through, where a `;` would let it
+            // add its own declarations to the exported file.
+            BLENDS.includes(layer.blend) && layer.blend !== "normal"
+              ? `;mix-blend-mode:${escapeXml(layer.blend)}`
+              : ""
+          }"`
         : "";
     const flatten = items.some((item) => item.kind !== "image" && item.tool === "eraser");
 
@@ -292,7 +301,7 @@ export async function exportSVG(doc, options = {}) {
       const canvas = renderLayerToCanvas(doc, layer, flattenScale(doc, 8e6));
       const data = canvas.toDataURL("image/png");
       layers.push(
-        `<g${style}><image x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="none" xlink:href="${data}"/></g>`,
+        `<g${style}><image x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="none" xlink:href="${escapeXml(data)}"/></g>`,
       );
       continue;
     }
@@ -302,7 +311,7 @@ export async function exportSVG(doc, options = {}) {
       if (item.kind === "image") {
         const rect = item.rect;
         parts.push(
-          `<image x="${fmt(rect.x)}" y="${fmt(rect.y)}" width="${fmt(rect.w)}" height="${fmt(rect.h)}" xlink:href="${item.png}"/>`,
+          `<image x="${fmt(rect.x)}" y="${fmt(rect.y)}" width="${fmt(rect.w)}" height="${fmt(rect.h)}" xlink:href="${escapeXml(item.png)}"/>`,
         );
       } else {
         parts.push(strokeToSvg(item, filters));
@@ -340,7 +349,7 @@ export async function exportSVG(doc, options = {}) {
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<title>${escapeXml(doc.name || "Untitled")}</title>`,
     defs || lockMask ? `<defs>${defs}${lockMask}</defs>` : "",
-    `<rect width="${width}" height="${height}" fill="${doc.canvas.background}"/>`,
+    `<rect width="${width}" height="${height}" fill="${escapeXml(doc.canvas.background)}"/>`,
     layerBody,
     uiOverlay,
     "</svg>",

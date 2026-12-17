@@ -4,18 +4,67 @@ on:
   push:
   pull_request:
 
+# Read-only by default. Nothing here needs to write to the repository, so a
+# compromised dependency or step cannot commit code with this token.
 permissions:
   contents: read
+
+# A newer push on the same branch makes the older run pointless.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   browser:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Actions are pinned to a commit SHA, not a tag: a tag can be moved to
+      # different code after review. Dependabot keeps these current.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          node-version: 20
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
       - run: npm run syntax
-      - run: npm install
+      - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - run: npm test
+
+  api:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      APP_ORIGIN: http://127.0.0.1:8080
+      PORT: 8080
+      BASE_URL: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm run syntax
+      - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=high
+      - name: Start the collaboration server
+        run: |
+          npm start > server.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat server.log
+          exit 1
+      - run: node --test tools/api-test.mjs
+        env:
+          BASE_URL: http://127.0.0.1:8080
+      - name: Stop the server
+        if: always()
+        run: pkill -f "node server/index.mjs" || true

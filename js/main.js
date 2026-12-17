@@ -25,6 +25,8 @@ import { listRecentPages, recentEntry, saveRecentList, upsertRecentPage } from "
 import { initStartScreen } from "./start-screen.js";
 import { initPresentation } from "./presentation.js";
 import { exportDocument, fileName, saveBlob } from "./export.js";
+import { api as roomApi, initRoom, keyHeaders } from "./room.js";
+import { initLive } from "./live.js";
 
 const byId = (id) => document.getElementById(id);
 
@@ -34,6 +36,11 @@ let ui = null;
 let builder = null;
 let startScreen = null;
 let presentation = null;
+let room = null;
+let live = null;
+let liveBaselineDoc = null;
+let pendingRoom = null;
+let readOnlyRoom = false;
 const view = new PaintView({
   main: byId("paper"),
   overlay: byId("overlay"),
@@ -94,14 +101,15 @@ function saveStatusText() {
   if (!pageOpen) return "";
   if (saveState === "error") return "Not saved";
   if (saveState === "saving" || savedRevision < editRevision) return "Saving…";
+  let text = "Saved on this device";
   if (lastSavedAt) {
     const date = new Date(lastSavedAt);
     const time = Number.isNaN(date.getTime())
       ? ""
       : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-    return time ? `Saved on this device · ${time}` : "Saved on this device";
+    if (time) text = `Saved on this device · ${time}`;
   }
-  return "Saved on this device";
+  return text;
 }
 
 function updateSaveStatus() {
@@ -234,6 +242,45 @@ function rememberCurrent(at = new Date().toISOString()) {
   if (startScreen && startScreen.isOpen()) startScreen.renderRecent(recentPages);
 }
 
+function setReadOnlyRoom(value) {
+  const next = value === true;
+  if (readOnlyRoom === next) return;
+  readOnlyRoom = next;
+  if (store && typeof store.setReadOnly === "function") store.setReadOnly(next);
+  if (next) document.body.dataset.readOnly = "true";
+  else delete document.body.dataset.readOnly;
+  document.body.classList.toggle("read-only-room", next);
+  if (presentation) presentation.setLocked(next);
+}
+
+function applyRoomState(record) {
+  liveBaselineDoc = store.doc;
+  if (!record || !record.id) {
+    pendingRoom = null;
+    if (live && typeof live.disconnect === "function") live.disconnect();
+    if (presentation && presentation.isOpen()) presentation.close();
+    setReadOnlyRoom(false);
+    return true;
+  }
+  if (!live) {
+    pendingRoom = record;
+    return false;
+  }
+  pendingRoom = null;
+  const readOnly = record.readOnly === true;
+  if (typeof live.connect === "function") {
+    live.connect(record.id, { seq: record.seq, name: record.name || "Painter", readOnly });
+    if (!live.isActive()) {
+      ui.toast("Could not connect to the live page.");
+      setReadOnlyRoom(false);
+      return false;
+    }
+  }
+  setReadOnlyRoom(readOnly);
+  if (readOnly && presentation) presentation.open();
+  return true;
+}
+
 /** Open a page as the current one, keeping the page being left in Recent. */
 function adoptPage(doc, options = {}) {
   if (!doc || typeof doc !== "object") return false;
@@ -259,6 +306,7 @@ function adoptPage(doc, options = {}) {
   lastSavedDoc = null;
   saveState = "saving";
   store.setDocument(doc, { record });
+  applyRoomState(options.room || null);
   clearTimeout(saveTimer);
   saveTimer = 0;
   recentDirty = false;
@@ -301,6 +349,16 @@ store.on((event) => {
   if (!pageOpen) return;
   if (event && event.hint && event.hint.live) return;
   if (event && (event.type === "active" || event.type === "active-screen")) return;
+  const external = Boolean(event && event.external);
+  if (external) {
+    liveBaselineDoc = store.doc;
+    return;
+  } else if (live && live.isActive() && liveBaselineDoc && liveBaselineDoc !== store.doc) {
+    live.publishLocal(liveBaselineDoc, store.doc);
+    liveBaselineDoc = store.doc;
+  } else {
+    liveBaselineDoc = store.doc;
+  }
   recentDirty = true;
   editRevision += 1;
   saveState = "saving";
@@ -515,6 +573,97 @@ window.paint.presentation = presentation;
 window.uiAgent = builder.agent.api;
 window.screens = { store, agent: builder.agent, builder };
 
+/* ------------------------------------------------------- room and live */
+
+function closeOpenSheets() {
+  if (ui) ui.closeSheets();
+  if (builder && typeof builder.closeSheet === "function") builder.closeSheet();
+  if (room && typeof room.close === "function") room.close();
+}
+
+live = initLive({
+  api: (path, options) => roomApi(path, options),
+  getStore: () => store,
+  notify: (text) => ui.toast(text),
+  roomHeaders: (roomId) => keyHeaders(roomId),
+  onRemoteOps: (ops, next, meta) => {
+    if (!pageOpen) return;
+    store.setDocument(next, { record: false });
+    liveBaselineDoc = store.doc;
+    if (builder) builder.refresh();
+    view.requestRender();
+  },
+  onRemoteDoc: (doc, meta) => {
+    if (!pageOpen) return;
+    let normalized = doc;
+    try {
+      normalized = normalizePage(doc, { repair: true });
+    } catch (error) {
+      return;
+    }
+    store.setDocument(normalized, { record: false });
+    liveBaselineDoc = store.doc;
+    if (builder) builder.refresh();
+    view.requestRender();
+    ui.toast("Caught up with the page from another painter.");
+  },
+  onPresence: () => {
+    updatePresence();
+    syncRemoteSelections();
+  },
+  onConnection: (connected) => {
+    if (!connected && live && live.isActive()) {
+      ui.toast("Live connection lost; edits will replay when it returns.");
+    }
+  },
+  onRoomGone: (message) => {
+    if (room) room.ended(message);
+    else ui.toast(message || "That collaboration link is no longer live.");
+  },
+});
+
+room = initRoom({
+  api: roomApi,
+  getActor: () => (live ? live.actor : ""),
+  notify: (text) => ui.toast(text),
+  closeSheets: closeOpenSheets,
+  getCurrentPage: () => (pageOpen ? store.doc : null),
+  onJoined: (record) => {
+    if (record.adopt && record.doc) {
+      let shared = record.doc;
+      try {
+        shared = normalizePage(shared, { repair: true });
+      } catch (error) {
+        ui.toast(error.message || "That shared page could not be opened.");
+        return false;
+      }
+      if (adoptPage(shared, { room: record, force: true, leaveWithoutSaving: true }) === false) return false;
+      if (record.id && live && !live.isActive()) {
+        ui.toast("Could not connect to the live page.");
+        return false;
+      }
+      return true;
+    }
+    return applyRoomState(record);
+  },
+  onLeave: (backup) => {
+    live.disconnect();
+    if (presentation && presentation.isOpen()) presentation.close();
+    setReadOnlyRoom(false);
+    if (backup) adoptPage(backup, { force: true, leaveWithoutSaving: true });
+  },
+});
+
+window.paint.room = room;
+window.paint.live = live;
+window.paint.isReadOnly = () => readOnlyRoom;
+if (pendingRoom) {
+  const waiting = pendingRoom;
+  pendingRoom = null;
+  applyRoomState(waiting);
+}
+liveBaselineDoc = store.doc;
+
 function openFindOnBoard() {
   if (ui) ui.closeSheets();
   if (document.body.dataset.mode !== "builder") setMode("builder");
@@ -614,10 +763,17 @@ if (quickVisibilityButton) {
 }
 syncQuickVisibility();
 
+function syncRemoteSelections() {
+  const list = [...sync.getRemoteSelections(), ...(live && live.isActive() ? live.getRemoteSelections() : [])];
+  view.remoteSelections = list;
+  view.requestRender();
+}
+
 function updatePresence() {
   const count = sync.presenceCount();
-  const show = count > 1;
-  const text = show ? `${count} tabs on this page` : "";
+  const liveText = live && live.isActive() ? live.presenceText() : "";
+  const text = liveText || (count > 1 ? `${count} tabs on this page` : "");
+  const show = Boolean(text);
   document.querySelectorAll(".presence-line").forEach((el) => {
     el.hidden = !show;
     el.textContent = text;
@@ -625,11 +781,8 @@ function updatePresence() {
 }
 
 sync.onPeersChanged(updatePresence);
-sync.onSelectionsChanged(() => {
-  view.remoteSelections = sync.getRemoteSelections();
-  view.requestRender();
-});
-view.remoteSelections = sync.getRemoteSelections();
+sync.onSelectionsChanged(syncRemoteSelections);
+syncRemoteSelections();
 updatePresence();
 
 const modeButtons = document.querySelectorAll(".mode-switch [data-mode]");
@@ -645,6 +798,7 @@ function setMode(mode) {
     button.setAttribute("aria-selected", String(on));
   });
   sync.setLocalMode(next);
+  if (live && live.isActive()) live.setLocalMode(next);
   syncQuickVisibility();
   if (next === "builder") {
     builder.show();
@@ -713,5 +867,7 @@ for (const id of ["btn-save-status", "ui-btn-save-status"]) {
 }
 
 setMode(initialMode);
-if (!pageOpen) startScreen.open();
+const initialHash = location.hash.replace(/^#/, "");
+const initialRoomId = initialHash ? String(new URLSearchParams(initialHash).get("room") || "").trim() : "";
+if (!pageOpen && !initialRoomId) startScreen.open();
 window.paintReady = true;

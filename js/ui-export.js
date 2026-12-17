@@ -42,11 +42,12 @@ function escapeHtml(value) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function escapeAttr(value) {
-  return escapeHtml(value).replace(/'/g, "&#39;");
+  return escapeHtml(value);
 }
 
 function htmlAlt(node) {
@@ -62,6 +63,22 @@ function slug(value) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "screen"
   );
+}
+
+// A URL in a CSS url("…") or style attribute must not carry a quote, a
+// backslash or a line break: an HTML entity is decoded before CSS sees it.
+function safeUrl(value) {
+  return String(value ?? "").replace(/["'\\\r\n\u2028\u2029]/g, "");
+}
+
+// A page name reaches CSS and Swift comments. A name holding `*/` or a newline
+// would end the comment early and inject real code into the export, so the text
+// is flattened before it is written.
+function commentSafe(value) {
+  return String(value ?? "")
+    .replace(/\*\//g, "* /")
+    .replace(/[\r\n\u2028\u2029]+/g, " ")
+    .slice(0, 200);
 }
 
 /* ------------------------------------------------------------ HTML + CSS */
@@ -217,7 +234,13 @@ function paintCssRules(doc, options = {}) {
     if (paint) pages.set("", paint);
   }
   if (!pages.size) return "";
-  const imageUrl = (paint) => (paint.url ? paint.url : `data:image/png;base64,${paint.base64}`);
+  // A URL or a page id is author-controlled text going into a CSS string and an
+  // attribute selector: a quote or a newline would end the rule early.
+  const imageUrl = (paint) => {
+    const raw = paint.url ? paint.url : `data:image/png;base64,${paint.base64}`;
+    return String(raw).replace(/["'\\\r\n\u2028\u2029]/g, "");
+  };
+  const attrSafe = (value) => String(value).replace(/["'\\\]\r\n\u2028\u2029]/g, "");
   const base =
     "  position: absolute;\n" +
     "  inset: 0;\n" +
@@ -231,7 +254,7 @@ function paintCssRules(doc, options = {}) {
   }
   const rules = [`.screen-paint {\n${base}}`];
   for (const [pageId, paint] of pages) {
-    rules.push(`.screen-paint[data-paint="${pageId}"] {\n  background-image: url("${imageUrl(paint)}");\n}`);
+    rules.push(`.screen-paint[data-paint="${attrSafe(pageId)}"] {\n  background-image: url("${imageUrl(paint)}");\n}`);
   }
   return rules.join("\n");
 }
@@ -240,7 +263,7 @@ export function exportCss(doc, options = {}) {
   const rules = [baseCss(doc)];
   const paintRules = paintCssRules(doc, options);
   if (paintRules) rules.push(paintRules);
-  return `/* Screens — ${doc.name || "Untitled"} */\n${rules.join("\n")}\n`;
+  return `/* Screens — ${commentSafe(doc.name || "Untitled")} */\n${rules.join("\n")}\n`;
 }
 
 /* ---------------------------------------------------------- design tokens */
@@ -364,14 +387,14 @@ export function exportHtml(doc, options = {}) {
       let layer = "";
       if (paint) {
         if (paint.url) {
-          layer = `<div class="screen-paint" data-paint="${escapeAttr(paint.pageId)}" aria-hidden="true" style="background-image: url('${escapeAttr(paint.url)}')"></div>\n`;
+          layer = `<div class="screen-paint" data-paint="${escapeAttr(paint.pageId)}" aria-hidden="true" style="background-image: url('${escapeAttr(safeUrl(paint.url))}')"></div>\n`;
         } else {
           layer = `<div class="screen-paint" data-paint="${escapeAttr(paint.pageId)}" aria-hidden="true"></div>\n`;
         }
       }
       return (
         `<section class="screen screen-${slug(screen.name)}" data-screen="${escapeAttr(screen.id)}" ` +
-        `style="width: ${screen.width}px; height: ${screen.height}px; background-color: ${colorCss(screen.background)};">\n` +
+        `style="width: ${screen.width}px; height: ${screen.height}px; background-color: ${escapeAttr(colorCss(screen.background))};">\n` +
         `${layer}${nodes}\n</section>`
       );
     })
@@ -431,7 +454,7 @@ export function exportInteractiveHtml(doc) {
       let layer = "";
       if (paint) {
         if (paint.url) {
-          layer = `<div class="screen-paint" data-paint="${escapeAttr(paint.pageId)}" aria-hidden="true" style="background-image: url('${escapeAttr(paint.url)}')"></div>\n`;
+          layer = `<div class="screen-paint" data-paint="${escapeAttr(paint.pageId)}" aria-hidden="true" style="background-image: url('${escapeAttr(safeUrl(paint.url))}')"></div>\n`;
         } else {
           layer = `<div class="screen-paint" data-paint="${escapeAttr(paint.pageId)}" aria-hidden="true"></div>\n`;
         }
@@ -442,7 +465,7 @@ export function exportInteractiveHtml(doc) {
         `data-screen="${escapeAttr(screen.id)}" data-prototype-screen="1" ` +
         `aria-label="${escapeAttr(screen.name || "Screen")}" ` +
         `${active ? 'aria-hidden="false"' : 'hidden aria-hidden="true"'} ` +
-        `style="width: ${screen.width}px; height: ${screen.height}px; background-color: ${colorCss(screen.background)};">\n` +
+        `style="width: ${screen.width}px; height: ${screen.height}px; background-color: ${escapeAttr(colorCss(screen.background))};">\n` +
         `${layer}${nodes}\n</section>`
       );
     })
@@ -581,11 +604,20 @@ function propIdent(key) {
 }
 
 function swiftString(text) {
+  // Swift's own escapes plus the ones that would end the literal early: a `$`
+  // before a parenthesis starts an interpolation, so it is escaped too, and
+  // control characters cannot smuggle a newline.
   const body = String(text ?? "")
     .replace(/\\/g, "\\\\")
     .replace(/"/g, '\\"')
+    .replace(/\$/g, "\\$")
+    .replace(/\u0000/g, "")
     .replace(/\n/g, "\\n")
-    .replace(/\r/g, "");
+    .replace(/\r/g, "")
+    .replace(/\t/g, "\\t")
+    .replace(/\u2028/g, "\\u{2028}")
+    .replace(/\u2029/g, "\\u{2029}")
+    .replace(/[\u0001-\u001f\u007f-\u009f]/g, "");
   return `"${body}"`;
 }
 
@@ -737,7 +769,13 @@ function swiftTextExpr(text, props) {
       const escaped = raw
         .replace(/\\/g, "\\\\")
         .replace(/"/g, '\\"')
-        .replace(/\n/g, "\\n");
+        // A literal `$(` would start a Swift interpolation of its own.
+        .replace(/\$/g, "\\$")
+        .replace(/\n/g, "\\n")
+        .replace(/\r/g, "")
+        .replace(/\u2028/g, "\\u{2028}")
+        .replace(/\u2029/g, "\\u{2029}")
+        .replace(/[\u0001-\u001f\u007f-\u009f]/g, "");
       const built = escaped.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, (match, key) =>
         props[key] ? `\\(${props[key]})` : match,
       );
@@ -1082,7 +1120,7 @@ export function exportSwiftUI(doc, options = {}) {
   };
 
   const parts = [];
-  parts.push(`// Screens — ${doc.name || "Untitled"}`);
+  parts.push(`// Screens — ${commentSafe(doc.name || "Untitled")}`);
   parts.push("// Generated by Screens (.ui): tokens, components and screens.");
   parts.push("import Foundation");
   parts.push("import SwiftUI");

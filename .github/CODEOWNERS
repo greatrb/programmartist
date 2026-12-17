@@ -1,0 +1,22 @@
+# Code owners
+#
+# A pull request touching these paths needs the owner's review. The server, the
+# workflow files and the security policy are the parts where a mistake lets
+# someone else take over a page, the container or the repository, so they are
+# not merged without a second look.
+
+* @greatrb
+
+# The collaboration API, its caps and its headers.
+/server/            @greatrb
+
+# Anything that decides what the browser may load or run.
+/js/boot.js         @greatrb
+/sw.js              @greatrb
+index.html          @greatrb
+
+# CI and repository settings: a token with write access lives here.
+/.github/           @greatrb
+
+# How a vulnerability is reported and handled.
+/SECURITY.md        @greatrb

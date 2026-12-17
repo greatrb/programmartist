@@ -642,6 +642,7 @@ export class PageStore {
     this.maxHistory = 80;
     this.listeners = new Set();
     this.previewing = false;
+    this.readOnly = false;
     this.activeScreenId = doc.screens && doc.screens[0] ? doc.screens[0].id : null;
     const firstPage = paintPageFor(doc, this.activeScreenId);
     this.activeLayerId = firstPage && firstPage.layers && firstPage.layers[0] ? firstPage.layers[0].id : null;
@@ -714,8 +715,15 @@ export class PageStore {
     }
   }
 
+  setReadOnly(value) {
+    this.readOnly = value === true;
+  }
+
   /** Make a change on a draft of the page; if the mutator throws, nothing moves. */
   change(mutator, hint = {}) {
+    if (this.readOnly) {
+      throw new Error("This collaboration link is view-only; the page cannot change.");
+    }
     if (this.previewing) {
       throw new Error("A script is being previewed. Keep or discard it before changing the drawing.");
     }
@@ -732,6 +740,9 @@ export class PageStore {
 
   /** A change shown at once but added to the undo stack only when committed. */
   applyLive(mutator) {
+    if (this.readOnly) {
+      throw new Error("This collaboration link is view-only; the page cannot change.");
+    }
     const draft = cloneDoc(this.doc);
     mutator(draft);
     this.doc = draft;
@@ -739,7 +750,7 @@ export class PageStore {
   }
 
   commitLive(before, hint = {}) {
-    if (this.doc === before) return false;
+    if (this.readOnly || this.doc === before) return false;
     this.undoStack.push(before);
     if (this.undoStack.length > this.maxHistory) this.undoStack.shift();
     this.redoStack.length = 0;
@@ -748,7 +759,7 @@ export class PageStore {
   }
 
   undo() {
-    if (this.previewing || !this.canUndo) return false;
+    if (this.readOnly || this.previewing || !this.canUndo) return false;
     this.redoStack.push(this.doc);
     this.doc = this.undoStack.pop();
     this.fixSelectors();
@@ -757,7 +768,7 @@ export class PageStore {
   }
 
   redo() {
-    if (this.previewing || !this.canRedo) return false;
+    if (this.readOnly || this.previewing || !this.canRedo) return false;
     this.undoStack.push(this.doc);
     this.doc = this.redoStack.pop();
     this.fixSelectors();
@@ -781,6 +792,7 @@ export class PageStore {
 
   /** The layer a human brush may paint on, creating a fresh one if every layer is shut. */
   ensurePaintLayer() {
+    if (this.readOnly) return null;
     const screenId = this.activeScreenId;
     const page = this.paintPage(screenId);
     const layers = (page && page.layers) || [];

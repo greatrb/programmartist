@@ -1,0 +1,28 @@
+# Nothing that is not needed to run the studio belongs in the image: a copied
+# secret is readable by anyone who can pull or inspect it, and a copied .git
+# carries the whole history.
+node_modules
+.git
+.gitignore
+.github
+tools
+/scratchpad
+*.log
+.DS_Store
+test-results
+promo/build
+
+# Never sent, even if a well-meaning local file appears.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+id_rsa*
+id_ed25519*
+.npmrc
+.npm_token
+secrets*
+*.secret

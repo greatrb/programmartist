@@ -7,7 +7,7 @@
 // changes; a new worker waits for open studio tabs to close instead of
 // reloading them.
 
-const CACHE_VERSION = "programmartist-shell-2026-10-24";
+const CACHE_VERSION = "programmartist-shell-2026-12-17-passphrase-rooms";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -21,15 +21,19 @@ const APP_SHELL = [
   "./css/presentation.css",
   "./js/agent.js",
   "./js/ai.js",
+  "./js/boot.js",
   "./js/curve.js",
   "./js/demo.js",
   "./js/document.js",
   "./js/export.js",
+  "./js/live.js",
   "./js/main.js",
+  "./js/ops.js",
   "./js/page.js",
   "./js/presentation.js",
   "./js/recents.js",
   "./js/renderer.js",
+  "./js/room.js",
   "./js/shapes.js",
   "./js/snap.js",
   "./js/snapshots.js",

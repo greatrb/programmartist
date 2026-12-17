@@ -53,6 +53,16 @@ export const UI_COMMANDS = [
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const num = (value, fallback) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
 const round2 = (value) => Math.round(value * 100) / 100;
+const UNSAFE_TOKEN_KEYS = new Set([...Object.getOwnPropertyNames(Object.prototype), "prototype"]);
+
+function setOwn(object, key, value) {
+  Object.defineProperty(object, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
 
 function opOf(command) {
   if (!command || typeof command !== "object" || Array.isArray(command)) {
@@ -432,10 +442,22 @@ function tokenCommand(doc, command) {
   const group = typeof command.group === "string" ? command.group.trim() : "";
   const name = typeof command.name === "string" ? command.name.trim() : "";
   if (!group || !name) throw new Error("token needs a group and a name, such as color / accent.");
-  if (!/^[a-z0-9-]+$/i.test(group) || !/^[a-z0-9-]+$/i.test(name)) {
-    throw new Error("Token groups and names may only use letters, digits and dashes.");
+  if (
+    !/^[a-z0-9-]+$/i.test(group) ||
+    !/^[a-z0-9-]+$/i.test(name) ||
+    UNSAFE_TOKEN_KEYS.has(group) ||
+    UNSAFE_TOKEN_KEYS.has(name)
+  ) {
+    throw new Error("Token groups and names may only use letters, digits and dashes, and may not name the prototype chain.");
   }
-  if (!doc.tokens[group]) doc.tokens[group] = {};
+  if (!doc.tokens || typeof doc.tokens !== "object" || Array.isArray(doc.tokens)) {
+    throw new Error("This document has no token groups.");
+  }
+  if (!Object.prototype.hasOwnProperty.call(doc.tokens, group)) setOwn(doc.tokens, group, {});
+  const bucket = doc.tokens[group];
+  if (!bucket || typeof bucket !== "object" || Array.isArray(bucket)) {
+    throw new Error(`Token group ${group} is not a group of values.`);
+  }
   const numeric = group === "space" || group === "radius" || group === "size";
   let value;
   if (numeric) {
@@ -451,7 +473,7 @@ function tokenCommand(doc, command) {
       throw new Error(`Not a colour for ${group}.${name}: ${JSON.stringify(command.value)}.`);
     }
   }
-  doc.tokens[group][name] = value;
+  setOwn(bucket, name, value);
   return { op: "token", group, name, value };
 }
 

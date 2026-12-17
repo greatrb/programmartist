@@ -57,6 +57,9 @@
           </button>
         </div>
         <div class="topbar-actions">
+          <button class="icon-btn" id="paint-share-btn" type="button" aria-label="Share this page" title="Share this page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6" /><path d="M11 6.5 13.5 4a3.8 3.8 0 0 1 5.4 5.4L16.5 12" /><path d="M7.5 12 5 14.5a3.8 3.8 0 0 0 5.4 5.4L13 17.5" /></svg>
+          </button>
           <button class="icon-btn" id="btn-new-page" type="button" aria-label="New" title="New page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="2" /><path d="M12 8v8M8 12h8" /></svg>
             <span class="sr-only">New</span>
@@ -108,6 +111,9 @@
           </button>
         </div>
         <div class="topbar-actions">
+          <button class="icon-btn" id="ui-share-btn" type="button" aria-label="Share this page" title="Share this page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6" /><path d="M11 6.5 13.5 4a3.8 3.8 0 0 1 5.4 5.4L16.5 12" /><path d="M7.5 12 5 14.5a3.8 3.8 0 0 0 5.4 5.4L13 17.5" /></svg>
+          </button>
           <button class="icon-btn" id="ui-btn-new-page" type="button" aria-label="New" title="New page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="2" /><path d="M12 8v8M8 12h8" /></svg>
             <span class="sr-only">New</span>
@@ -228,6 +234,9 @@
         </button>
         <button class="menu-row" id="btn-save-doc" type="button">
           <span>Save .paint</span><span class="menu-note">the whole page · download</span>
+        </button>
+        <button class="menu-row" id="btn-share-menu" type="button">
+          <span>Share this page…</span><span class="menu-note">live collaboration link</span>
         </button>
         <button class="menu-row" id="btn-save-status" type="button">
           <span>Save status</span><span class="menu-note" id="save-status-note">Saved on this device</span>
@@ -533,6 +542,11 @@
           </div>
           <span class="hint tight" id="ai-key-state">Kept in this browser only.</span>
         </label>
+        <p class="hint tight" id="ai-key-storage">Keys stay in this browser's localStorage, where scripts on this origin can read them.</p>
+        <div class="field-row" id="ai-keys-row">
+          <span class="hint tight" id="ai-keys-state">No provider keys stored.</span>
+          <button class="btn small" id="ai-key-clear" type="button">Clear keys</button>
+        </div>
         <label class="field">
           <span class="field-label">What should it paint?</span>
           <textarea class="text-input" id="ai-prompt" rows="3" placeholder="A koi pond at dusk, loose ink and warm washes"></textarea>
@@ -627,6 +641,9 @@
         </button>
         <button class="menu-row" id="ui-btn-save-doc" type="button">
           <span>Save .ui</span><span class="menu-note">the whole page · download</span>
+        </button>
+        <button class="menu-row" id="ui-btn-share-menu" type="button">
+          <span>Share this page…</span><span class="menu-note">live collaboration link</span>
         </button>
         <button class="menu-row" id="ui-btn-save-status" type="button">
           <span>Save status</span><span class="menu-note" id="ui-save-status-note">Saved on this device</span>
@@ -815,6 +832,75 @@
       </div>
     </section>
 
+    <div class="scrim" id="share-scrim" hidden></div>
+
+    <section class="sheet tall" id="sheet-share" aria-hidden="true" aria-labelledby="share-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="share-title">Share this page</h2>
+        <button class="icon-btn small" data-share-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint tight" id="share-status" role="status" aria-live="polite"></p>
+      <div id="share-create-panel">
+        <label class="field">
+          <span class="field-label">Who can use the link</span>
+          <select class="select" id="share-access">
+            <option value="edit">Anyone with the link can edit</option>
+            <option value="view">Anyone with the link can view</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">Room passphrase (optional)</span>
+          <input class="text-input" id="share-passphrase" type="text" autocomplete="off" spellcheck="false" maxlength="128" placeholder="leave empty for a plain link" />
+          <span class="hint tight">Asked of everyone who opens the link. It is checked by the server and kept in memory only — never in the page, the link or this browser. Share it separately from the link.</span>
+        </label>
+        <button class="btn wide accent" id="share-create-page" type="button">Create share link</button>
+      </div>
+      <div id="share-room-panel" hidden>
+        <label class="field">
+          <span class="field-label">Collaboration link</span>
+          <input class="text-input" id="share-link-input" type="text" readonly />
+        </label>
+        <p class="hint tight" id="share-expiry" role="status" aria-live="polite" hidden></p>
+        <div class="button-row share-actions">
+          <button class="btn accent" id="share-copy" type="button">Copy link</button>
+          <button class="btn ghost" id="share-leave" type="button">Leave</button>
+          <button class="btn ghost danger" id="share-revoke" type="button">Revoke link</button>
+        </div>
+      </div>
+      <p class="hint" id="share-note">Anyone with the link can edit, with no account or sign-up. The link lives while the server is running; revoke it in this sheet or leave the room unused for 12 hours, and save a copy if the design matters.</p>
+    </section>
+
+    <div class="scrim" id="join-scrim" hidden></div>
+
+    <section class="sheet tall" id="join-dialog" aria-hidden="true" aria-labelledby="join-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="join-title">Join a live page</h2>
+        <button class="icon-btn small" data-join-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <form id="join-form">
+        <p class="join-room-name" id="join-room-name">Join “Untitled”</p>
+        <p class="hint tight" id="join-room-count"></p>
+        <label class="field">
+          <span class="field-label">Your name</span>
+          <input class="text-input" id="join-name-input" type="text" maxlength="24" autocomplete="nickname" placeholder="Painter" />
+        </label>
+        <label class="field" id="join-passphrase-field" hidden>
+          <span class="field-label">Passphrase</span>
+          <input class="text-input" id="join-passphrase" type="password" autocomplete="off" spellcheck="false" maxlength="128" placeholder="the room's passphrase" />
+          <span class="hint tight">This room asks for its passphrase before it opens. It is not the link itself — whoever shared it gives you the passphrase separately.</span>
+        </label>
+        <p class="hint tight">The person who made the link is called owner. This name is a label, not an account; two people can use the same one.</p>
+        <button class="btn wide accent" type="submit">Join the page</button>
+        <p class="hint tight" id="join-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
     <section class="start-screen" id="start-screen" role="dialog" aria-modal="true" aria-labelledby="start-title" tabindex="-1" hidden>
       <header class="start-head">
         <div class="start-brand">
@@ -867,18 +953,27 @@
           <span class="wordmark presentation-wordmark">ProgrammArtist</span>
           <span class="presentation-screen-name" id="presentation-screen-name"></span>
         </div>
+        <span class="presence-line presentation-presence" id="presentation-presence" hidden></span>
         <button class="icon-btn presentation-close" id="presentation-close" type="button" aria-label="Close presentation" title="Close presentation (Esc)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
       </header>
       <div class="presentation-stage" id="presentation-stage">
         <canvas class="presentation-canvas" id="presentation-canvas" aria-label="Presented page"></canvas>
+        <div class="presentation-link-targets" id="presentation-link-targets"></div>
+        <div class="presentation-link-hint" id="presentation-link-hint" aria-hidden="true" hidden></div>
       </div>
       <footer class="presentation-foot">
         <div class="presentation-pill" id="presentation-pill" role="group" aria-label="Screen navigation">
+          <button type="button" id="presentation-back" aria-label="Back to previous linked screen" title="Back to previous linked screen (Backspace)" disabled>Back</button>
           <button type="button" id="presentation-prev" aria-label="Previous screen">Previous</button>
           <span class="presentation-counter" id="presentation-counter" aria-live="polite">1 of 1</span>
           <button type="button" id="presentation-next" aria-label="Next screen">Next</button>
+        </div>
+        <div class="presentation-zoom" id="presentation-zoom" role="group" aria-label="Zoom">
+          <button type="button" id="presentation-zoom-fit" aria-label="Fit to window" title="Fit to window" aria-pressed="true">Fit</button>
+          <button type="button" id="presentation-zoom-actual" aria-label="Actual size (100%)" title="Actual size (100%)" aria-pressed="false">100%</button>
+          <button type="button" id="presentation-zoom-double" aria-label="Double size (200%)" title="Double size (200%)" aria-pressed="false">2×</button>
         </div>
       </footer>
     </section>
@@ -896,15 +991,7 @@
       </div>
     </section>
 
-    <script>
-      // If anything keeps ProgrammArtist from starting, say it instead of showing a blank page.
-      window.addEventListener("error", (event) => {
-        const toast = document.getElementById("toast");
-        if (!toast) return;
-        toast.textContent = `ProgrammArtist could not start: ${event.message || "unknown error"}`;
-        toast.classList.add("show");
-      });
-    </script>
+    <script src="js/boot.js"></script>
     <script type="module" src="js/main.js"></script>
   </body>
 </html>

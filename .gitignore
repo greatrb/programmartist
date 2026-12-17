@@ -3,3 +3,16 @@ node_modules/
 test-results/
 promo/build/
 
+# A secret committed once is in the history for good, so the common shapes are
+# ignored before they can be staged by accident.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+id_rsa*
+id_ed25519*
+.npmrc
+*.log

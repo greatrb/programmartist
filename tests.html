@@ -89,6 +89,7 @@
         resolveValue,
       } from "./js/ui-model.js";
       import { exportCss, exportDesignTokensData, exportDesignTokensJSON, exportHtml, exportInteractiveHtml, exportSwiftUI, exportUiDocument } from "./js/ui-export.js";
+      import { applyOps, diffPage, validateOps } from "./js/ops.js";
       import { UiAgent, applyUiCommand, applyUiScript, normalizeUiScript } from "./js/ui-agent.js";
       import {
         PageStore,
@@ -1346,6 +1347,14 @@
         assert(added.props.label === "Cancel", "it inherited the base variant props");
         agent.api.token({ group: "color", name: "accent", value: "#2f6f8f" });
         assert(store.doc.tokens.color.accent === "#2f6f8f", "the token changed");
+        let unsafeGroup = false;
+        try {
+          agent.api.token({ group: "constructor", name: "prototype", value: "polluted" });
+        } catch (error) {
+          unsafeGroup = true;
+        }
+        assert(unsafeGroup, "a token group on the prototype chain is refused");
+        assert({}.polluted === undefined, "the refused token command pollutes nothing");
         let threw = false;
         try {
           agent.api.token({ group: "space", name: "md", value: "wide" });
@@ -2059,6 +2068,42 @@
         });
         const content = lines.join("\n");
         assert(content.includes("BT /F1") && content.includes("Combined"), "the PDF content stream draws the UI text");
+      });
+
+      await test("an unknown blend never reaches the exported SVG as code", async () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false });
+        const screenId = page.screens[0].id;
+        applyCommand(page, {
+          op: "stroke",
+          points: [[20, 500], [360, 500]],
+          color: "#ff0000",
+          width: 30,
+        });
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        // A remote op can write any string into a layer's blend, past the
+        // normalizer's own check, so the export — not just the model — must be
+        // the last guard: a `;` in the value would otherwise add its own
+        // declarations to the exported file.
+        const attack = "normal;background:url(https://attacker.example/pixel)";
+        const layers = Array.isArray(doc.layers) ? doc.layers : [];
+        assert.ok(layers.length, "the page has a layer to attack");
+        const hostile = JSON.parse(JSON.stringify(doc));
+        for (const layer of hostile.layers) layer.blend = attack;
+        const svg = await exportSVG(hostile, { screenId });
+        assert(!svg.includes("attacker.example"), "the injected URL is not in the SVG");
+        assert(!svg.includes("background:"), "no extra declaration rides in on the blend");
+        for (const match of svg.match(/style="[^"]*"/g) || []) {
+          assert(!match.includes(";;"), "no empty declaration from a stripped value");
+          assert(!/mix-blend-mode:[^"]*[;']/.test(match), "the blend declaration ends cleanly");
+        }
+        // A known blend still exports its declaration.
+        const known = JSON.parse(JSON.stringify(doc));
+        for (const layer of known.layers) layer.blend = "multiply";
+        const blended = await exportSVG(known, { screenId });
+        assert(blended.includes("mix-blend-mode:multiply"), "a known blend keeps its declaration");
+        // And a page nobody tampered with exports the same SVG as before.
+        const clean = await exportSVG(doc, { screenId });
+        assert(!clean.includes("mix-blend-mode:normal"), "a normal blend adds no declaration");
       });
 
       await test("Screens PDF exports one page per visible screen at the screen's size", async () => {
@@ -2987,6 +3032,301 @@
         assert(!/<script[^>]+src=/.test(html) && !/<link[^>]+rel="stylesheet"/.test(html), "no external script or stylesheet is used");
         const result = await exportUiDocument(doc, "prototype");
         assert(result.extension === "html" && result.blob.type === "text/html", "the prototype downloads as one HTML file");
+      });
+
+      await test("diffPage and applyOps round-trip, converge and keep remote ops out of undo", () => {
+        const base = createPageDocument({ width: 390, height: 844, starter: false, name: "Live Base" });
+        const baseSnapshot = JSON.stringify(base);
+        const next = JSON.parse(JSON.stringify(base));
+        next.name = "Renamed page";
+        if (next.layers && next.layers[0]) next.layers[0].opacity = 0.5;
+        const edits = diffPage(base, next, { actor: "alice", l: 5 });
+        assert(edits.some((op) => op.k === "set" && op.p === "name"), "a field change is a small set op");
+        assert(JSON.stringify(applyOps(base, edits)) === JSON.stringify(next), "diffPage and applyOps round-trip the page");
+        assert(JSON.stringify(base) === baseSnapshot, "applying ops never mutates the input document");
+
+        const left = JSON.parse(JSON.stringify(base));
+        left.name = "Alice title";
+        left.tokens.color.ink = "#111111";
+        const right = JSON.parse(JSON.stringify(base));
+        right.name = "Bob title";
+        right.screens[0].name = "Bob screen";
+        const leftOps = diffPage(base, left, { actor: "alice", l: 7 });
+        const rightOps = diffPage(base, right, { actor: "bob", l: 7 });
+        const leftFirst = applyOps(applyOps(base, leftOps), rightOps);
+        const rightFirst = applyOps(applyOps(base, rightOps), leftOps);
+        assert(JSON.stringify(leftFirst) === JSON.stringify(rightFirst), "concurrent field edits converge in either arrival order");
+        assert(leftFirst.name === "Bob title", "the higher actor wins a same-stamp conflict");
+        assert(leftFirst.screens[0].name === "Bob screen" && leftFirst.tokens.color.ink === "#111111", "edits to other fields both survive");
+
+        const listBase = {
+          format: "page",
+          layers: [
+            { id: "layer-a", name: "A", strokes: [] },
+            { id: "layer-b", name: "B", strokes: [] },
+          ],
+        };
+        const listNext = JSON.parse(JSON.stringify(listBase));
+        listNext.layers.splice(1, 0, { id: "layer-x", name: "X", strokes: [] });
+        const insertOps = diffPage(listBase, listNext, { actor: "alice", l: 8 });
+        const inserted = insertOps.find((op) => op.k === "ins" && op.p === "layers");
+        assert(inserted && typeof inserted.o === "number", "a fractional insert key is emitted between neighbours");
+        const insertedDoc = applyOps(listBase, insertOps);
+        assert(insertedDoc.layers.map((layer) => layer.id).join("|") === "layer-a|layer-x|layer-b", "the fractional insert lands between its neighbours");
+
+        const deleteOps = [
+          { k: "del", p: "layers/layer-a", s: { l: 9, a: "alice" } },
+        ];
+        const deleted = applyOps(listBase, deleteOps);
+        assert(deleted.layers.map((layer) => layer.id).join("|") === "layer-b", "a delete removes the array element");
+        const staleInsert = applyOps(deleted, [
+          { k: "ins", p: "layers", id: "layer-a", o: 0.5, v: { id: "layer-a", name: "A" }, s: { l: 8, a: "bob" } },
+        ]);
+        assert(staleInsert.layers.some((layer) => layer.id === "layer-a") === false, "a tombstone refuses an older reinsert");
+
+        const store = new PageStore(JSON.parse(JSON.stringify(base)));
+        const undoBefore = store.undoStack.length;
+        store.setDocument(applyOps(store.doc, leftOps), { record: false });
+        assert(store.undoStack.length === undoBefore, "applying remote ops adds no local undo entry");
+
+        const bad = (() => {
+          try {
+            validateOps([{ k: "set", p: "../bad", v: 1, s: { l: 1, a: "x" } }]);
+            return false;
+          } catch (error) {
+            return true;
+          }
+        })();
+        assert(bad, "malformed op paths are refused");
+      });
+
+      await test("a remote op cannot reach the prototype chain", () => {
+        // A shared page carries ops from other people. A path naming a prototype
+        // would otherwise write to Object.prototype in every browser in the room
+        // and in the server that applies the same ops.
+        const base = createPageDocument({ width: 390, height: 844, starter: false, name: "Guard" });
+        for (const path of [
+          "__proto__/polluted",
+          "constructor/prototype/polluted",
+          "tokens/__proto__/ink",
+          "screens/__proto__/nodes",
+          "prototype/polluted",
+        ]) {
+          let refused = false;
+          try {
+            validateOps([{ k: "set", p: path, v: "yes", s: { l: 9, a: "mallory" } }]);
+          } catch (error) {
+            refused = true;
+          }
+          assert(refused, `validateOps refuses the path ${path}`);
+        }
+
+        // Even an op that slipped past validation must not pollute: the writers
+        // check own-properties, so the prototype is untouched either way.
+        const smuggled = [
+          { k: "set", p: "__proto__/polluted", v: "yes", s: { l: 9, a: "mallory" } },
+          { k: "ins", p: "__proto__", id: "polluted", o: 0, v: { id: "polluted" }, s: { l: 9, a: "mallory" } },
+          { k: "del", p: "constructor/prototype/polluted", s: { l: 9, a: "mallory" } },
+        ];
+        const applied = applyOps(base, smuggled);
+        assert({}.polluted === undefined, "Object.prototype is not polluted");
+        assert(applied.polluted === undefined, "the document gains no polluted key");
+        assert(
+          Object.prototype.hasOwnProperty.call(base, "polluted") === false,
+          "the input document is untouched",
+        );
+
+        // A set that patches an array element may only add own, safe keys.
+        const withElement = applyOps(
+          { layers: [{ id: "layer-a", name: "A" }] },
+          [
+            {
+              k: "set",
+              p: "layers/layer-a",
+              v: { name: "Renamed" },
+              s: { l: 4, a: "mallory" },
+            },
+          ],
+        );
+        assert(withElement.layers[0].name === "Renamed", "a legitimate field still merges");
+        assert({}.polluted === undefined, "a patched element cannot carry a polluted prototype");
+
+        // A value can carry `__proto__` as an own key even when its path is fine;
+        // JSON.parse keeps it, so validation has to strip it.
+        const dirty = JSON.parse('{"layers":[], "sneaky": {"__proto__": {"polluted": "yes"}, "ok": 1}}');
+        const cleaned = validateOps([{ k: "set", p: "meta", v: dirty, s: { l: 5, a: "mallory" } }]);
+        assert({}.polluted === undefined, "validating the value did not pollute anything");
+        assert(cleaned[0].v.sneaky.ok === 1, "ordinary keys inside the value survive");
+        assert(
+          Object.prototype.hasOwnProperty.call(cleaned[0].v.sneaky, "__proto__") === false,
+          "the __proto__ key is removed from the value",
+        );
+        const appliedDirty = applyOps(base, cleaned);
+        assert({}.polluted === undefined, "applying the cleaned op pollutes nothing");
+        assert(Object.getPrototypeOf(appliedDirty.meta.sneaky) === Object.prototype, "the value keeps a normal prototype");
+
+        // A value nested past the limit is refused rather than truncated.
+        let deep = { leaf: 1 };
+        for (let index = 0; index < 80; index += 1) deep = { child: deep };
+        const tooDeep = (() => {
+          try {
+            validateOps([{ k: "set", p: "meta", v: deep, s: { l: 6, a: "mallory" } }]);
+            return false;
+          } catch (error) {
+            return true;
+          }
+        })();
+        assert(tooDeep, "an over-nested value is refused");
+      });
+
+      await test("page text cannot break out of an export, and a token value cannot inject a CSS rule", () => {
+        // A shared page lets someone else author the text, so every export is a
+        // boundary: a name or a token carrying quote, comment or markup
+        // characters must stay inside the file's structure.
+        const doc = createUiDocument({ name: "Hostile */ } body{background:url(https://evil.example/x)}" });
+        doc.tokens.color.ink = "red; } body { background: url(https://evil.example/y) } .x {";
+        doc.tokens.font.sans = 'Inter"} struct Evil { let x = "';
+
+        const css = exportCss(doc);
+        assert(!/\*\//.test(css.split("\n")[0].replace(/\* \//g, "")), "the CSS comment is not closed by the page name");
+        assert(!css.includes("evil.example"), "a token value cannot inject a url() rule");
+        assert(!css.includes("} body"), "a token value cannot close its declaration");
+
+        const swift = exportSwiftUI(doc);
+        assert(!swift.includes('struct Evil'), "a page value cannot open a Swift declaration");
+        assert(!swift.includes('"\n'), "the generated Swift is unchanged in shape");
+
+        const html = exportHtml(doc);
+        assert(!html.includes("<script>alert"), "no script tag arrives through the text");
+        assert(html.includes("&lt;"), "markup in content is escaped rather than written");
+
+        const prototype = exportInteractiveHtml(doc);
+        assert(!/<\/script>\s*<script>/.test(prototype), "the prototype keeps its single script element");
+        assert(!prototype.includes("evil.example"), "the prototype carries no injected url");
+
+        const quoted = createUiDocument({ name: "it's \"quoted\" & <angled>" });
+        const text = exportHtml(quoted);
+        assert(text.includes("it&#39;s") || text.includes("it's"), "an apostrophe in a name is safe in the title");
+        assert(text.includes("&amp;") && text.includes("&lt;angled&gt;"), "ampersands and angles are escaped");
+      });
+
+      await test("colours and image data cannot break out of SVG or HTML attributes", async () => {
+        const hostile = 'rgb(0,0,0" onload="window.__exportInjected=1)';
+        const paint = createDocument({ width: 100, height: 100, background: hostile });
+        const layer = createLayer({ name: "Ink", owner: "human", type: "vector" });
+        paint.layers = [layer];
+        paint.canvas.background = hostile;
+        paint.strokes = [
+          {
+            id: "shape",
+            layerId: layer.id,
+            tool: "pen",
+            color: hostile,
+            fill: hostile,
+            width: 4,
+            opacity: 1,
+            points: [
+              { x: 10, y: 10, p: 0.5 },
+              { x: 20, y: 20, p: 0.5 },
+            ],
+            closed: false,
+            seed: 1,
+            author: "human",
+            at: new Date().toISOString(),
+            z: 1,
+            pressure: 1,
+          },
+        ];
+        paint.images = [
+          {
+            id: "picture",
+            layerId: layer.id,
+            png: 'data:image/png;base64,AAAA" onload="window.__pngInjected=1',
+            rect: { x: 0, y: 0, w: 10, h: 10 },
+            author: "human",
+            at: new Date().toISOString(),
+            z: 0,
+          },
+        ];
+        const svg = await exportSVG(paint);
+        assert(!svg.includes('" onload='), "SVG attributes escape quotes from colours and image data");
+        assert(svg.includes("&quot;"), "the hostile quote is written as an entity");
+        assert(!svg.includes("window.__exportInjected=1\""), "no event handler arrives through a colour");
+
+        const ui = createUiDocument({ name: "Hostile attributes" });
+        ui.screens[0].background = hostile;
+        const html = exportHtml(ui);
+        const prototype = exportInteractiveHtml(ui);
+        assert(!html.includes('" onload='), "HTML screen backgrounds escape quotes");
+        assert(!prototype.includes('" onload='), "the prototype screen backgrounds escape quotes");
+        assert(html.includes("&quot;") && prototype.includes("&quot;"), "the screen background keeps its quote as an entity");
+      });
+
+      await test("loading tokens cannot reach the prototype chain", () => {
+        const dirtyTokens = JSON.parse(
+          '{"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}},"custom":{"safe":"1"}}',
+        );
+        const normalized = normalizeUiDocument(
+          {
+            format: "ui",
+            version: 1,
+            name: "Tokens",
+            tokens: dirtyTokens,
+            components: [],
+            screens: [{ id: "s", name: "S", width: 390, height: 844, background: "$color.canvas", nodes: [] }],
+          },
+          { repair: false },
+        );
+        assert({}.polluted === undefined, "loading tokens does not pollute Object.prototype");
+        assert(
+          Object.prototype.hasOwnProperty.call(normalized.tokens, "__proto__") === false,
+          "the __proto__ token group is dropped",
+        );
+        assert(
+          Object.prototype.hasOwnProperty.call(normalized.tokens, "constructor") === false,
+          "the constructor token group is dropped",
+        );
+        assert(normalized.tokens.custom && normalized.tokens.custom.safe === "1", "an ordinary custom group survives");
+        assert(resolveValue(normalized.tokens, "$custom.safe") === "1", "an ordinary custom token resolves");
+        assert(
+          resolveValue(normalized.tokens, "$constructor.prototype") === "$constructor.prototype",
+          "a prototype token reference does not resolve",
+        );
+      });
+
+      await test("a deeply nested shared page is capped instead of overflowing the stack", () => {
+        let deep = { id: "leaf", type: "text", name: "Leaf", rect: { x: 0, y: 0, w: 10, h: 10 }, text: "Leaf" };
+        for (let index = 0; index < 80; index += 1) {
+          deep = {
+            id: `fold-${index}`,
+            type: "frame",
+            name: "Fold",
+            rect: { x: 0, y: 0, w: 10, h: 10 },
+            children: [deep],
+          };
+        }
+        const raw = {
+          format: "ui",
+          version: 1,
+          name: "Deep",
+          tokens: {},
+          components: [],
+          screens: [{ id: "deep-screen", name: "Deep", width: 390, height: 844, background: "#ffffff", nodes: [deep] }],
+        };
+        let refused = false;
+        try {
+          normalizeUiDocument(raw, { repair: false });
+        } catch (error) {
+          refused = true;
+        }
+        assert(refused, "a node tree past the depth limit is refused in strict mode");
+        let repaired = null;
+        try {
+          repaired = normalizeUiDocument(raw, { repair: true });
+        } catch (error) {
+          repaired = null;
+        }
+        assert(repaired && repaired.screens.length === 1, "a deep shared page is repaired instead of overflowing the stack");
       });
 
       await test("the brand tokens, mark and guidelines keep the printmaker identity", async () => {

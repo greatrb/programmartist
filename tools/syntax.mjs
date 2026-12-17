@@ -31,7 +31,13 @@ async function filesIn(dir) {
 export async function checkSyntax(root) {
   const site = await filesIn(path.join(root, "js"));
   const tools = await filesIn(path.join(root, "tools"));
-  const files = [...site, ...tools];
+  let server = [];
+  try {
+    server = await filesIn(path.join(root, "server"));
+  } catch (error) {
+    server = [];
+  }
+  const files = [...site, ...tools, ...server];
   const failures = [];
   for (const file of files) {
     try {

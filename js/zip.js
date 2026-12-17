@@ -70,8 +70,21 @@ export function createZip(files, options = {}) {
     if (!file || typeof file.name !== "string" || !file.name.trim()) {
       throw new Error("Each zip entry needs a name.");
     }
+    // An entry name is written into the archive verbatim, so one that walks
+    // out of the folder (`../`), reaches a drive (`C:`) or hides a separator in
+    // a backslash or a control character would unzip outside the target
+    // directory. Every caller names entries itself, so a bad name is refused
+    // rather than rewritten silently.
     const name = file.name.replace(/^\/+/, "");
-    if (!name) throw new Error("Each zip entry needs a name.");
+    if (
+      !name ||
+      name.includes("\\") ||
+      /[\u0000-\u001f\u007f]/.test(name) ||
+      /^[a-zA-Z]:/.test(name) ||
+      name.split("/").some((part) => !part || part === "." || part === "..")
+    ) {
+      throw new Error("That zip entry name is not a safe file name.");
+    }
     const nameBytes = encoder.encode(name);
     const data = toBytes(file.data);
     const checksum = crc32(data);

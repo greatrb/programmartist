@@ -1,11 +1,14 @@
 {
   "name": "programmartist",
+  "version": "1.0.0",
   "private": true,
-  "description": "ProgrammArtist — one paper for two painters. The site is zero-build; this file is only for the headless checks.",
+  "description": "ProgrammArtist — one paper for two painters. The studio is zero-build; the optional collaboration server is plain Node with in-memory rooms.",
   "type": "module",
   "scripts": {
+    "start": "node server/index.mjs",
     "syntax": "node tools/syntax.mjs",
-    "test": "node tools/headless.mjs"
+    "test": "node tools/headless.mjs",
+    "api-test": "node --test tools/api-test.mjs"
   },
   "devDependencies": {
     "playwright": "1.49.1"
