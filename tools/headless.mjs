@@ -6036,6 +6036,211 @@ try {
       afterClear.canUndo === (keysStroke.undoDepth > 0),
   );
 
+  /* ---------------------------------------- follow controls and comments */
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await page.evaluate(() => window.paint.room.open());
+  await page.waitForFunction(
+    () =>
+      document.getElementById("share-room-panel")?.hidden === false &&
+      document.getElementById("share-link-input")?.value.includes("#room="),
+    null,
+    { timeout: 8000 },
+  );
+  const followLink = await page.evaluate(() => document.getElementById("share-link-input").value);
+  const followContext = await browser.newContext();
+  const followPage = await followContext.newPage();
+  const followErrors = [];
+  followPage.on("pageerror", (error) => followErrors.push(error.message));
+  followPage.on("console", (message) => {
+    if (message.type() === "error") followErrors.push(message.text());
+  });
+  await followPage.goto(followLink, { waitUntil: "load" });
+  await followPage.waitForFunction(() => window.paintReady === true, null, { timeout: 20000 });
+  await followPage.waitForSelector("#join-dialog.open", { timeout: 6000 });
+  await followPage.fill("#join-name-input", "Rae");
+  await followPage.click('#join-form button[type="submit"]');
+  await followPage.waitForFunction(
+    () => window.paint.room.current() && window.paint.live.isActive(),
+    null,
+    { timeout: 8000 },
+  );
+  await page.waitForFunction(
+    () => {
+      const line = document.getElementById("paint-presence");
+      return line && !line.hidden && /Rae/.test(line.textContent || "");
+    },
+    null,
+    { timeout: 10000 },
+  );
+  await page.evaluate(() => document.getElementById("paint-presence").click());
+  await page.waitForFunction(
+    () => {
+      const pop = document.querySelector(".presence-pop");
+      return pop && !pop.hidden && [...pop.querySelectorAll(".follow-btn")].some((button) => /Follow/.test(button.textContent));
+    },
+    null,
+    { timeout: 6000 },
+  );
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll(".presence-pop-row")].find((item) => /Rae/.test(item.textContent || ""));
+    row?.querySelector(".follow-btn")?.click();
+  });
+  await page.waitForFunction(
+    () => {
+      const chip = document.querySelector(".follow-chip");
+      return chip && !chip.hidden && /Following Rae/.test(chip.textContent || "") && window.paint.follow.isFollowing();
+    },
+    null,
+    { timeout: 6000 },
+  );
+  const followedChip = await page.evaluate(() => ({
+    following: window.paint.follow.isFollowing(),
+    actor: window.paint.follow.followedActor(),
+    name: window.paint.follow.followedName(),
+    label: document.querySelector(".follow-chip-label")?.textContent || "",
+  }));
+  check(
+    "Follow in the painters list shows the Following Rae chip",
+    followedChip.following && followedChip.name === "Rae" && followedChip.label === "Following Rae" && Boolean(followedChip.actor),
+  );
+  await page.evaluate(() => document.querySelector(".follow-chip-stop")?.click());
+  await page.waitForFunction(
+    () => {
+      const chip = document.querySelector(".follow-chip");
+      return chip && chip.hidden && !window.paint.follow.isFollowing();
+    },
+    null,
+    { timeout: 6000 },
+  );
+  const stoppedFollow = await page.evaluate(() => ({
+    following: window.paint.follow.isFollowing(),
+    chipHidden: document.querySelector(".follow-chip")?.hidden === true,
+  }));
+  check("the Stop button on the following chip ends following", !stoppedFollow.following && stoppedFollow.chipHidden);
+
+  const followOwnerScreen = await page.evaluate(() => window.paint.store.activeScreenId);
+  await page.evaluate(() => window.paint.presentation.open());
+  await page.waitForFunction(() => window.paint.presentation.isOpen());
+  await followPage.waitForFunction(
+    (screenId) => {
+      const entries = window.paint.live.getPresence();
+      return entries.some(
+        (entry) =>
+          entry.name === "owner" &&
+          entry.viewport &&
+          entry.viewport.screenId === screenId &&
+          entry.viewport.zoom === undefined,
+      );
+    },
+    followOwnerScreen,
+    { timeout: 10000 },
+  );
+  check("opening Presentation publishes the presented screen to the live room", true);
+  await page.evaluate(() => window.paint.presentation.close());
+  await page.waitForFunction(() => !window.paint.presentation.isOpen());
+  await followPage.waitForFunction(
+    (screenId) => {
+      const entries = window.paint.live.getPresence();
+      return entries.some(
+        (entry) =>
+          entry.name === "owner" &&
+          entry.viewport &&
+          entry.viewport.screenId === screenId &&
+          typeof entry.viewport.zoom === "number",
+      );
+    },
+    followOwnerScreen,
+    { timeout: 10000 },
+  );
+  check("closing Presentation publishes the studio viewport again", true);
+
+  await followPage.evaluate(() => window.paint.room.leave());
+  await followContext.close();
+  for (const error of followErrors) pageErrors.push(error);
+
+  await page.evaluate(() => {
+    document.getElementById("share-qr-btn").click();
+  });
+  await page.waitForFunction(() => document.getElementById("share-qr-wrap").hidden === false, null, { timeout: 4000 });
+  await page.evaluate(() => window.paint.room.leave());
+  await page.waitForFunction(() => !window.paint.room.current(), null, { timeout: 8000 });
+  await page.evaluate(() => window.paint.room.open());
+  await page.waitForFunction(
+    () => {
+      const panel = document.getElementById("share-room-panel");
+      return panel && panel.hidden === false && document.getElementById("share-link-input").value.includes("#room=");
+    },
+    null,
+    { timeout: 8000 },
+  );
+  const qrAfterNewRoom = await page.evaluate(() => ({
+    hidden: document.getElementById("share-qr-wrap").hidden,
+    expanded: document.getElementById("share-qr-btn").getAttribute("aria-expanded"),
+  }));
+  check(
+    "a new room's Share sheet starts with the QR code closed",
+    qrAfterNewRoom.hidden === true && qrAfterNewRoom.expanded === "false",
+  );
+  await page.evaluate(() => window.paint.room.leave());
+  await page.waitForFunction(() => !window.paint.room.current(), null, { timeout: 8000 });
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+
+  await page.evaluate(() => window.setAppMode("builder"));
+  const commentScreen = await page.evaluate(() => window.paint.store.activeScreenId);
+  await page.evaluate((screenId) => {
+    window.uiAgent.add({
+      type: "text",
+      screenId,
+      id: "pin-select-node",
+      name: "Pin select node",
+      text: "Note",
+      rect: { x: 24, y: 24, w: 120, h: 36 },
+      style: { color: "$color.ink" },
+    });
+    window.screens.builder.closeSheet();
+  }, commentScreen);
+  await page.waitForSelector('#builder-board [data-node-id="pin-select-node"]', { timeout: 6000 });
+  await page.evaluate(() => document.getElementById("ui-btn-comments").click());
+  await page.waitForSelector("#sheet-comments.open", { timeout: 6000 });
+  await page.evaluate(() => document.getElementById("btn-add-comment").click());
+  const commentPlace = await page.evaluate((screenId) => {
+    const shell = document.querySelector(`.ui-board[data-screen-id="${screenId}"]`);
+    if (!shell) return null;
+    const rect = shell.getBoundingClientRect();
+    const scale = Number(shell.dataset.scale) || 1;
+    return { x: rect.left + 76 * scale, y: rect.top + 140 * scale };
+  }, commentScreen);
+  await page.mouse.click(commentPlace.x, commentPlace.y);
+  await page.waitForFunction(() => document.getElementById("comment-composer").hidden === false, null, { timeout: 6000 });
+  const commentComposerState = await page.evaluate(() => ({
+    selectionKept: Boolean(document.querySelector("#builder-board .ui-select")),
+    place: document.getElementById("comment-place").textContent,
+    as: document.getElementById("comment-as").textContent,
+  }));
+  check(
+    "placing a comment pin keeps the selected node selected",
+    commentComposerState.selectionKept && /On /.test(commentComposerState.place),
+  );
+  await page.fill("#comment-text", "Check this edge");
+  await page.click("#comment-add");
+  await page.waitForSelector(`.ui-board[data-screen-id="${commentScreen}"] .comment-pin`, { timeout: 6000 });
+  await page.click(`.ui-board[data-screen-id="${commentScreen}"] .comment-pin`);
+  await page.waitForSelector("#sheet-comments.open", { timeout: 6000 });
+  const pinSelection = await page.evaluate(() => ({
+    selectionKept: Boolean(document.querySelector("#builder-board .ui-select")),
+    rows: document.querySelectorAll("#comments-list .comment-row").length,
+    text: document.querySelector("#comments-list .comment-text")?.textContent || "",
+  }));
+  check(
+    "tapping a screen comment pin opens the Comments sheet without clearing the selection",
+    pinSelection.selectionKept && pinSelection.rows >= 1 && pinSelection.text === "Check this edge",
+  );
+  await page.evaluate(() => document.querySelector('#sheet-comments [data-close]')?.click());
+  await page.waitForFunction(() => !document.getElementById("sheet-comments").classList.contains("open"), null, { timeout: 4000 });
+  await page.evaluate(() => window.paint.store.undo());
+  await page.evaluate(() => window.setAppMode("paint"));
+
 } catch (error) {
   failed += 1;
   console.log(`FAIL  the run stopped: ${error.message}`);

@@ -88,9 +88,15 @@ For the open-source repository and its maintainers:
   room document before adoption, drop prototype-named token groups and names,
   cap node depth, check the static allowlist on the decoded and real path after
   encoded slashes, and trust `x-forwarded-*` only when `TRUST_PROXY=1` (set
-  `APP_ORIGIN` when a proxy rewrites `Host`).
+  `APP_ORIGIN` when a proxy rewrites `Host`). Behind Cloud Run, whose own layer
+  rewrites `Host` to a `*.run.app` address, its `X-Forwarded-Host` is trusted for
+  the same-origin check.
 - Keep presence writes rate-limited per room, and let watchers never extend a
   room's expiry: only reads and page changes should keep a document in memory.
+- Check a room's wrong-passphrase budget before running scrypt (a missing
+  passphrase is not a guess), let a stream that already presented the passphrase
+  on open read without re-hashing every tick, and close every stream on a rekey,
+  revoke or expiry.
 - Keep every value a remote op can write out of code contexts in the exports —
   an op set can put an arbitrary string into any document field, so an export
   that writes a field into a style attribute or a PDF name must allowlist the

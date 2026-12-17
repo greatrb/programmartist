@@ -551,6 +551,7 @@ export function initPresentation({ store, onUserViewport = null }) {
     document.body.classList.add("presentation-open");
     render();
     refreshImages(store.doc);
+    notifyUserViewport();
     requestAnimationFrame(() => {
       const target = locked ? zoomFitButton || backButton || prevButton || nextButton : closeButton;
       target?.focus({ preventScroll: true });
@@ -575,6 +576,7 @@ export function initPresentation({ store, onUserViewport = null }) {
     root.hidden = true;
     root.setAttribute("aria-hidden", "true");
     document.body.classList.remove("presentation-open");
+    notifyUserViewport();
     const restore = lastFocus;
     lastFocus = null;
     if (restore && document.contains(restore) && typeof restore.focus === "function" && !restore.disabled) {

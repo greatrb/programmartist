@@ -7,7 +7,7 @@
 // changes; a new worker waits for open studio tabs to close instead of
 // reloading them.
 
-const CACHE_VERSION = "programmartist-shell-2026-12-17-comment-pins";
+const CACHE_VERSION = "programmartist-shell-2026-12-18-ux-fixes";
 const APP_SHELL = [
   "./",
   "./index.html",

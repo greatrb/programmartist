@@ -238,7 +238,7 @@ function renderShare() {
       expiry.textContent = when ? `Expires ${when} if no one opens or edits the room.` : "";
     }
     if (note) {
-      const protectedNote = currentPassphrase
+      const protectedNote = currentProtected
         ? " This room asks for its passphrase, so share it separately from the link."
         : "";
       if (isOwner) {
@@ -293,7 +293,10 @@ function refreshShareExpiry(id) {
     .then((data) => {
       if (id !== currentRoomId) return;
       if (data && typeof data.expiresAt === "string") currentExpiresAt = data.expiresAt;
-      if (data) currentProtected = data.protected === true;
+      if (data) {
+        currentProtected = data.protected === true;
+        if (!currentProtected) currentPassphrase = "";
+      }
       if (shareOpen) renderShare();
     })
     .catch((error) => {
@@ -458,8 +461,8 @@ async function sharePage() {
     currentViewId = typeof created.viewId === "string" ? created.viewId : "";
     currentAccess = requestedAccess === "view" && currentViewId ? "view" : "edit";
     currentExpiresAt = typeof created.expiresAt === "string" ? created.expiresAt : "";
-    currentPassphrase = passphrase;
     currentProtected = created.protected === true;
+    currentPassphrase = currentProtected ? passphrase : "";
     readOnlySession = false;
     currentName = "owner";
     isOwner = true;
@@ -467,6 +470,7 @@ async function sharePage() {
     localBackup = doc;
     addOwned(created.id);
     setRoomHash(created.id);
+    shareQrOpen = false;
     const joinedOk =
       typeof room.onJoined === "function"
         ? room.onJoined({
@@ -502,7 +506,8 @@ async function joinFromHash() {
       currentViewId = typeof data.viewId === "string" ? data.viewId : "";
       currentAccess = "edit";
       currentExpiresAt = typeof data.expiresAt === "string" ? data.expiresAt : "";
-      currentProtected = data && data.protected === true;
+      currentPassphrase = "";
+      currentProtected = false;
       readOnlySession = false;
       currentName = "owner";
       isOwner = true;
@@ -566,8 +571,8 @@ async function confirmJoin() {
     currentViewId = readOnly ? id : typeof data.viewId === "string" ? data.viewId : "";
     currentAccess = readOnly ? "view" : "edit";
     currentExpiresAt = typeof data.expiresAt === "string" ? data.expiresAt : "";
-    currentPassphrase = passphrase;
     currentProtected = data && data.protected === true;
+    currentPassphrase = currentProtected ? passphrase : "";
     readOnlySession = readOnly;
     currentName = displayName;
     isOwner = owner;
@@ -583,6 +588,7 @@ async function confirmJoin() {
       currentAccess = "edit";
       currentExpiresAt = "";
       currentPassphrase = "";
+      currentProtected = false;
       readOnlySession = false;
       currentName = "";
       isOwner = false;
@@ -626,8 +632,8 @@ async function confirmRekey() {
       headers: passphrase ? { "x-room-key": passphrase } : {},
     });
     if (id !== currentRoomId) return;
-    currentPassphrase = passphrase;
     currentProtected = data && data.protected === true;
+    currentPassphrase = currentProtected ? passphrase : "";
     if (data && typeof data.expiresAt === "string") currentExpiresAt = data.expiresAt;
     closeJoinDialog({ restoreFocus: false });
     if (typeof room?.onKeyUpdated === "function") room.onKeyUpdated();
@@ -660,6 +666,7 @@ function askForKey() {
     .then((data) => {
       if (id !== currentRoomId) return;
       currentProtected = data && data.protected === true;
+      if (!currentProtected) currentPassphrase = "";
       if (typeof room?.onKeyUpdated === "function") room.onKeyUpdated();
     })
     .catch((error) => {
@@ -697,6 +704,7 @@ function leaveRoom() {
   currentExpiresAt = "";
   currentPassphrase = "";
   currentProtected = false;
+  shareQrOpen = false;
   clearShareKeyField();
   readOnlySession = false;
   currentName = "";
@@ -720,6 +728,7 @@ function endRoom(message) {
   currentExpiresAt = "";
   currentPassphrase = "";
   currentProtected = false;
+  shareQrOpen = false;
   clearShareKeyField();
   readOnlySession = false;
   currentName = "";

@@ -55,10 +55,40 @@ export function sameOrigin(request) {
   const origin = request.headers.origin;
   if (!origin || origin === "null") return !origin;
   const configured = process.env.APP_ORIGIN && String(process.env.APP_ORIGIN).trim();
-  const expectedHost = configured ? hostOf(configured) : requestHost(request).toLowerCase();
   const actualHost = hostOf(origin);
-  if (!actualHost || !expectedHost) return false;
-  return actualHost === expectedHost;
+  if (!actualHost) return false;
+  // A preview link and the public link serve the same container: the request
+  // host is this site as the browser addressed it, while APP_ORIGIN may name
+  // the other public (or preview) host. Either one is this studio.
+  const requestHostname = requestHost(request).toLowerCase();
+  const hosts = new Set([requestHostname]);
+  if (configured) hosts.add(hostOf(configured));
+  // The Cloud Run layer rewrites Host to the service's run.app address and
+  // keeps the public host in X-Forwarded-Host. That header is client-controlled
+  // on a direct request, so it is trusted only behind that layer or a declared
+  // proxy (TRUST_PROXY=1), and only when it names the Origin's own host.
+  if (process.env.TRUST_PROXY === "1" || requestHostname.endsWith(".run.app")) {
+    for (const part of String(request.headers["x-forwarded-host"] || "").split(",")) {
+      const host = hostOf(`https://${part.trim()}`);
+      if (host) hosts.add(host);
+    }
+  }
+  hosts.delete("");
+  for (const host of [...hosts]) {
+    const preview = previewSibling(host);
+    if (preview) hosts.add(preview);
+  }
+  return hosts.has(actualHost);
+}
+
+/** The preview host for one studio host (name--preview.domain), and back. */
+function previewSibling(host) {
+  const dot = host.indexOf(".");
+  if (dot <= 0) return "";
+  const name = host.slice(0, dot);
+  const rest = host.slice(dot);
+  if (name.endsWith("--preview")) return `${name.slice(0, -"--preview".length)}${rest}`;
+  return `${name}--preview${rest}`;
 }
 
 export function applySecurityHeaders(request, response) {

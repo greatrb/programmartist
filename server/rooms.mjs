@@ -163,15 +163,56 @@ function findAccess(roomId, passphrase) {
   dropExpired();
   const access = capabilities.get(roomId);
   if (!access) throw httpError(404, "That collaboration link is no longer live.");
-  if (!verifyRoomKey(access.room, passphrase)) {
-    if (access.room.key) countFailedAttempt(access.room);
-    const missing = typeof passphrase !== "string" || !passphrase;
-    const error = httpError(403, missing ? "This room needs its passphrase." : "That passphrase does not open this room.");
-    error.data = { passphraseRequired: true };
-    throw error;
+  const room = access.room;
+  if (room.key) {
+    const text = typeof passphrase === "string" ? passphrase.trim() : "";
+    if (!text) {
+      const error = httpError(403, "This room needs its passphrase.");
+      error.data = { passphraseRequired: true };
+      throw error;
+    }
+    // The budget is checked before hashing: once a room has used its guesses
+    // for this minute, another request is refused without running scrypt, so
+    // an online guesser cannot keep the process busy. The budget resets on a
+    // correct passphrase or when Retry-After passes.
+    checkKeyAttempts(room);
+    if (!verifyRoomKey(room, text)) {
+      recordFailedAttempt(room);
+      const error = httpError(403, "That passphrase does not open this room.");
+      error.data = { passphraseRequired: true };
+      throw error;
+    }
+    if (room.attempts) room.attempts.count = 0;
   }
-  if (access.room.attempts) access.room.attempts.count = 0;
   return access;
+}
+
+function checkKeyAttempts(room) {
+  const now = Date.now();
+  if (!room.attempts || room.attempts.resetAt <= now) {
+    room.attempts = { count: 0, resetAt: now + 60000 };
+  }
+  if (room.attempts.count >= MAX_KEY_ATTEMPTS_PER_MINUTE) {
+    throw httpError(
+      429,
+      "Too many passphrase attempts; wait a moment.",
+      Math.max(1, Math.ceil((room.attempts.resetAt - now) / 1000)),
+    );
+  }
+}
+
+function recordFailedAttempt(room) {
+  const now = Date.now();
+  if (!room.attempts || room.attempts.resetAt <= now) {
+    room.attempts = { count: 0, resetAt: now + 60000 };
+  }
+  room.attempts.count += 1;
+}
+
+function findStreamRoom(roomId) {
+  const access = capabilities.get(roomId);
+  if (!access) throw httpError(404, "That collaboration link is no longer live.");
+  return access.room;
 }
 
 function findRoom(roomId, passphrase) {
@@ -195,29 +236,15 @@ function makeRoomKey(passphrase) {
 
 function verifyRoomKey(room, passphrase) {
   if (!room.key) return true;
-  if (typeof passphrase !== "string" || !passphrase) return false;
+  const text = typeof passphrase === "string" ? passphrase.trim() : "";
+  if (!text || text.length > MAX_PASSPHRASE_CHARS) return false;
   let candidate;
   try {
-    candidate = crypto.scryptSync(passphrase, room.key.salt, 32);
+    candidate = crypto.scryptSync(text, room.key.salt, 32);
   } catch (error) {
     return false;
   }
   return crypto.timingSafeEqual(candidate, room.key.hash);
-}
-
-function countFailedAttempt(room) {
-  const now = Date.now();
-  if (!room.attempts || room.attempts.resetAt <= now) {
-    room.attempts = { count: 0, resetAt: now + 60000 };
-  }
-  room.attempts.count += 1;
-  if (room.attempts.count > MAX_KEY_ATTEMPTS_PER_MINUTE) {
-    throw httpError(
-      429,
-      "Too many passphrase attempts; wait a moment.",
-      Math.max(1, Math.ceil((room.attempts.resetAt - now) / 1000)),
-    );
-  }
 }
 
 /**
@@ -378,6 +405,11 @@ export function roomPresence(roomId, passphrase) {
   return presenceList(room);
 }
 
+/** Presence for a stream that already presented its passphrase when it opened. */
+export function roomStreamPresence(roomId) {
+  return presenceList(findStreamRoom(roomId));
+}
+
 export function appendRoomOps(roomId, inputOps, clientId = "", passphrase = "") {
   const { room, role } = findAccess(roomId, passphrase);
   if (role !== "edit") throw httpError(403, "This is a view-only collaboration link.");
@@ -446,8 +478,7 @@ export function appendRoomOps(roomId, inputOps, clientId = "", passphrase = "") 
   return { seq: room.seq, rev: room.rev };
 }
 
-export function listRoomOps(roomId, since = 0, passphrase = "") {
-  const room = findRoom(roomId, passphrase);
+function listOpsForRoom(room, since) {
   const from = Number.isFinite(Number(since)) ? Math.max(0, Number(since)) : 0;
   const firstSeq = room.ops.length ? room.ops[0].seq : null;
   if (from < room.seq && (firstSeq == null || from < firstSeq - 1 || room.snapshotAt > from)) {
@@ -473,6 +504,15 @@ export function listRoomOps(roomId, since = 0, passphrase = "") {
     rev: room.rev,
     presenceVersion: room.presenceVersion,
   };
+}
+
+export function listRoomOps(roomId, since = 0, passphrase = "") {
+  return listOpsForRoom(findRoom(roomId, passphrase), since);
+}
+
+/** Ops for a stream that already presented its passphrase when it opened. */
+export function listRoomStreamOps(roomId, since = 0) {
+  return listOpsForRoom(findStreamRoom(roomId), since);
 }
 
 export function touchRoomPresence(roomId, actor, payload = {}, passphrase = "") {

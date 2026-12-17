@@ -987,7 +987,8 @@ body[data-mode="builder"] .return-bar {
     grid-template-columns: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "menu brand doc export"
-      "modes modes tools tools";
+      "modes modes modes modes"
+      "tools tools tools tools";
     gap: 6px 8px;
     align-items: center;
   }
@@ -1017,6 +1018,20 @@ body[data-mode="builder"] .return-bar {
     grid-area: tools;
     justify-self: end;
     gap: 0;
+  }
+
+  .builder-zoom-label {
+    display: none;
+  }
+
+  .builder-stage {
+    padding-top: 56px;
+  }
+
+  .ui-board-name {
+    max-width: calc(100% - 212px);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
@@ -1429,6 +1444,10 @@ body[data-mode="builder"] .return-bar {
 #share-expiry[hidden],
 #share-qr-wrap[hidden] {
   display: none;
+}
+
+#share-note {
+  margin-top: 14px;
 }
 
 #share-link-input {

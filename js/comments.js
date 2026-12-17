@@ -41,8 +41,8 @@ export function initComments(options = {}) {
     store,
     view,
     notify = () => {},
-    openSheet: openSheetFor,
-    closeSheet: closeSheetFor,
+    openSheet: openSheetFor = () => {},
+    closeSheet: closeSheetFor = () => {},
     liveName = () => "Painter",
   } = options;
   if (!store) throw new Error("initComments needs the page store.");
@@ -502,7 +502,12 @@ export function initComments(options = {}) {
     board.addEventListener(
       "pointerdown",
       (event) => {
-        if (!placing) return;
+        if (!placing) {
+          // A pin tap opens the Comments sheet; it must not also clear the
+          // board's selection or start a screen gesture underneath it.
+          if (event.target.closest?.(".comment-pin")) event.stopPropagation();
+          return;
+        }
         const shell = event.target.closest?.(".ui-board");
         if (!shell) {
           cancelPlace();

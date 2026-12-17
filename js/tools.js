@@ -1198,7 +1198,6 @@ export class PaintView {
       "wheel",
       (event) => {
         event.preventDefault();
-        this.onUserViewport();
         if (event.ctrlKey || event.metaKey) {
           const point = this.pointerPoint(event);
           this.zoomAt(point.x, point.y, Math.exp(-event.deltaY * 0.01));
@@ -1208,6 +1207,7 @@ export class PaintView {
           this.panY -= event.deltaY;
           this.render();
         }
+        this.onUserViewport();
       },
       { passive: false },
     );

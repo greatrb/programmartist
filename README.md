@@ -530,7 +530,10 @@ no email, no database and no sign-up.
   (`x-room-key` header) on every request that touches the room: joining, ops
   in and out, presence, the live stream and revoke. A request without it is
   answered `403` with `passphraseRequired`, a wrong one with a clear refusal,
-  and repeated wrong attempts are slowed with `429`. The join prompt asks for
+  and a room's wrong-guess budget is checked before hashing: after 20 wrong
+  text attempts a minute it answers `429` with `Retry-After` without running
+  scrypt again, and the budget resets on the right passphrase or the next
+  minute. A missing passphrase is never counted as a guess. The join prompt asks for
   the passphrase before the room shows anything, and each browser keeps it in
   memory for the session only — never in the page, the link or storage — so a
   reload asks for it again. Rooms created without a passphrase behave exactly
@@ -567,9 +570,11 @@ no email, no database and no sign-up.
   creation 10 per minute per address (`429` with `Retry-After`), 4 MiB per
   document and 96 MiB of documents in total (`413`/`503`), 2000 ops and 768 KiB
   per batch (`413`), 40 streams per room and 200 in total, ops rate 240 per
-  minute per room, presence capped at 40 per room, and `404` for an unknown,
-  revoked or expired room. An SSE stream that stops reading is dropped instead
-  of buffered.
+  minute per room, presence capped at 40 per room, wrong passphrases limited
+  before scrypt runs, and `404` for an unknown, revoked or expired room. An
+  event stream verifies its passphrase once when it opens and the room closes it
+  on a rekey or revoke; a stream that stops reading is dropped instead of
+  buffered.
 - **Untrusted page content.** A shared link means someone else authors text that
   lands in your editor and in every export, so page content is treated as input:
   ops may not name `__proto__`, `constructor` or `prototype` in a path segment or
@@ -600,7 +605,11 @@ no email, no database and no sign-up.
 - `x-forwarded-for` and `x-forwarded-host` are ignored unless `TRUST_PROXY=1`
   is set, because the headers are client-controlled. Set `TRUST_PROXY=1` only
   behind a proxy that overwrites them, and set `APP_ORIGIN` to the public origin
-  when the proxy rewrites `Host`, so same-origin writes still pass.
+  when the proxy rewrites `Host`, so same-origin writes still pass. Behind
+  Cloud Run, whose proxy rewrites `Host` to a `*.run.app` address and keeps the
+  public host in `X-Forwarded-Host`, that rewritten header is trusted for the
+  same-origin check, so preview and public links can both write to the same
+  container.
 - Ask AI keeps its own provider key in this browser's `localStorage`; it is never
   sent to the studio. See [`SECURITY.md`](SECURITY.md) for the risk that carries
   and how to limit it.

@@ -72,7 +72,10 @@ export function eventStream(request, response, roomId, since, passphrase = "") {
     if (closed || polling) return;
     polling = true;
     try {
-      const result = rooms.listRoomOps(roomId, lastSeq, passphrase);
+      // The passphrase was checked when this stream opened and a rekey or
+      // revoke closes the stream, so the tick reads the room it was granted
+      // without hashing the passphrase again on every tick.
+      const result = rooms.listRoomStreamOps(roomId, lastSeq);
       if (result.resync) {
         lastSeq = result.resync.seq;
         send("resync", result.resync, result.resync.seq);
@@ -85,7 +88,7 @@ export function eventStream(request, response, roomId, since, passphrase = "") {
       }
       if (result.presenceVersion !== lastPresence) {
         lastPresence = result.presenceVersion;
-        send("presence", { presence: rooms.roomPresence(roomId, passphrase) });
+        send("presence", { presence: rooms.roomStreamPresence(roomId) });
       }
     } catch (error) {
       if (error && error.status === 404) {

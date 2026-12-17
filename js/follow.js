@@ -35,13 +35,13 @@ export function initFollow(options = {}) {
       chip.setAttribute("role", "status");
       chipLabel = document.createElement("span");
       chipLabel.className = "follow-chip-label";
-      const stop = document.createElement("button");
-      stop.type = "button";
-      stop.className = "follow-chip-stop";
-      stop.textContent = "Stop";
-      stop.setAttribute("aria-label", "Stop following");
-      stop.addEventListener("click", () => stop());
-      chip.append(chipLabel, stop);
+      const stopButton = document.createElement("button");
+      stopButton.type = "button";
+      stopButton.className = "follow-chip-stop";
+      stopButton.textContent = "Stop";
+      stopButton.setAttribute("aria-label", "Stop following");
+      stopButton.addEventListener("click", () => stop());
+      chip.append(chipLabel, stopButton);
       document.body.append(chip);
     }
     if (!pop) {
@@ -155,8 +155,8 @@ export function initFollow(options = {}) {
   /** Track a painter: remember them and jump to the viewport they publish now. */
   function start(entry) {
     if (!entry || !entry.actor) return false;
-    const presence = getPresence().find((item) => item && item.actor === entry.actor);
-    const target = presence || entry;
+    const target = getPresence().find((item) => item && item.actor === entry.actor);
+    if (!target) return false;
     followed = { actor: target.actor, name: target.name || "Painter" };
     ensureDom();
     renderChip();

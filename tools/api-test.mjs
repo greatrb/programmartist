@@ -178,6 +178,41 @@ async function request(path, options = {}) {
   return { status: response.status, data, headers: response.headers };
 }
 
+/** A raw HTTP request that can set Host, for the proxy's rewritten-host check. */
+function rawRequest(path, options = {}) {
+  const target = new URL(BASE);
+  const method = (options.method || "GET").toUpperCase();
+  const headers = { ...(options.headers || {}) };
+  let body = "";
+  if (options.body !== undefined) {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify(options.body);
+    headers["content-length"] = String(Buffer.byteLength(body, "utf8"));
+  }
+  return new Promise((resolve, reject) => {
+    const client = http.request(
+      { hostname: target.hostname, port: target.port, path, method, headers },
+      (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let data = null;
+          try {
+            data = text ? JSON.parse(text) : null;
+          } catch (error) {
+            data = text;
+          }
+          resolve({ status: response.statusCode, data });
+        });
+      },
+    );
+    client.on("error", reject);
+    if (body) client.write(body);
+    client.end();
+  });
+}
+
 /**
  * Create a room, waiting out a spent per-minute creation bucket instead of
  * failing: earlier tests in this file create rooms too, and the whole suite
@@ -468,21 +503,15 @@ test("collaboration rooms", async (t) => {
     assert.equal(wrong.data.error, "That passphrase does not open this room.");
     assert.equal(wrong.data.passphraseRequired, true);
 
-    // An online guesser is slowed before the hashing work repeats forever.
-    let throttled = null;
-    for (let index = 0; index < 25; index += 1) {
-      const guess = await request(`/api/rooms/${encodeURIComponent(id)}`, {
-        headers: { "x-room-key": `guess-${index}` },
-      });
-      if (guess.status === 429) {
-        throttled = guess;
-        break;
-      }
+    // A missing passphrase is not a guess: repeated probes stay 403 and do
+    // not spend the room's wrong-guess budget.
+    for (let index = 0; index < 22; index += 1) {
+      const probe = await request(`/api/rooms/${encodeURIComponent(id)}`);
+      assert.equal(probe.status, 403);
+      assert.equal(probe.data.passphraseRequired, true);
     }
-    assert.ok(throttled, "too many wrong passphrase attempts are refused");
-    assert.ok(throttled.headers.get("retry-after"), "a Retry-After header is sent");
 
-    // The right key opens the room, and a wrong guess count does not stop it.
+    // The right key opens the room, even after a wrong guess.
     const right = await request(`/api/rooms/${encodeURIComponent(id)}`, { headers: key });
     assert.equal(right.status, 200);
     assert.equal(right.data.name, "Locked room");
@@ -551,6 +580,31 @@ test("collaboration rooms", async (t) => {
     assert.equal(revoked.data.ok, true);
     const gone = await request(`/api/rooms/${encodeURIComponent(id)}`, { headers: key });
     assert.equal(gone.status, 404);
+  });
+
+  await t.test("wrong passphrase attempts are throttled before hashing", async () => {
+    const created = await createRoomTolerant({
+      doc: minimalDoc("Guess-limited room"),
+      actor: "owner-actor",
+      passphrase: "let me in",
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    const id = encodeURIComponent(created.data.id);
+    for (let index = 0; index < 20; index += 1) {
+      const guess = await request(`/api/rooms/${id}`, {
+        headers: { "x-room-key": `guess-${index}` },
+      });
+      assert.equal(guess.status, 403, `guess ${index} is refused`);
+    }
+    const limited = await request(`/api/rooms/${id}`, {
+      headers: { "x-room-key": "guess-20" },
+    });
+    assert.equal(limited.status, 429);
+    assert.ok(limited.headers.get("retry-after"), "a Retry-After header is sent");
+    const correctToo = await request(`/api/rooms/${id}`, {
+      headers: { "x-room-key": "let me in" },
+    });
+    assert.equal(correctToo.status, 429, "the budget is checked before hashing, even for the right text");
   });
 
   await t.test("a live room's passphrase can be rotated and removed", async () => {
@@ -648,6 +702,24 @@ test("collaboration rooms", async (t) => {
     assert.equal(read.status, 200);
     assert.equal(read.data.protected, false);
     assert.equal(read.data.name, "Plain room");
+  });
+
+  await t.test("a proxy-rewritten host still accepts same-site writes", async () => {
+    const headers = {
+      Host: "preview---paint-17lh-914632944292.us-central1.run.app",
+      Origin: "https://paint-17lh--preview.freemilk.app",
+      "X-Forwarded-Host": "paint-17lh--preview.freemilk.app",
+    };
+    const accepted = await rawRequest("/api/rooms", {
+      headers,
+      body: { doc: minimalDoc("Proxy room"), actor: "owner" },
+    });
+    assert.ok([201, 429].includes(accepted.status), `the proxy write is accepted (${accepted.status})`);
+    const refused = await rawRequest("/api/rooms", {
+      headers: { ...headers, Origin: "https://evil.example" },
+      body: { doc: minimalDoc("Cross-site room"), actor: "owner" },
+    });
+    assert.equal(refused.status, 403, "another site is still refused");
   });
 
   await t.test("a spoofed x-forwarded-for cannot mint a fresh creation bucket", async () => {

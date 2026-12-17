@@ -68,6 +68,9 @@ export function initLive(options = {}) {
   // Set once the room has refused our passphrase, so one refusal asks for the
   // new one a single time instead of prompting on every failed heartbeat.
   let keyRefused = false;
+  // Set when a room's passphrase changes under us: the stream reconnects with
+  // the passphrase this browser holds without reporting a lost connection.
+  let rekeying = false;
   // The viewport this browser publishes with presence, and the throttle that
   // keeps a moving viewport from spending the room's presence budget.
   let viewportTimer = 0;
@@ -221,8 +224,8 @@ export function initLive(options = {}) {
       // The room's passphrase changed under us. The server has already closed
       // this stream; the reconnect below presents whatever passphrase this
       // browser holds, and the refusal path asks for the new one.
+      rekeying = true;
       connected = false;
-      onConnection(false);
       return;
     }
     if (event === "error") {
@@ -325,10 +328,20 @@ export function initLive(options = {}) {
           boundary = buffer.indexOf("\n\n");
         }
       }
+      if (rekeying) {
+        rekeying = false;
+        if (!closed && roomId) reconnect();
+        return;
+      }
       connected = false;
       onConnection(false);
       if (!closed && roomId) scheduleRetry();
     } catch (error) {
+      if (rekeying) {
+        rekeying = false;
+        if (!closed && roomId) reconnect();
+        return;
+      }
       connected = false;
       onConnection(false);
       if (error && error.name === "AbortError") return;
@@ -411,6 +424,7 @@ export function initLive(options = {}) {
     disconnect();
     roomId = nextRoomId;
     keyRefused = false;
+    rekeying = false;
     painterName = typeof options.name === "string" && options.name.trim() ? options.name.trim().slice(0, 24) : "Painter";
     since = Number.isFinite(Number(options.seq)) ? Number(options.seq) : 0;
     readOnly = options.readOnly === true;
@@ -433,6 +447,7 @@ export function initLive(options = {}) {
     painterName = "Painter";
     connected = false;
     readOnly = false;
+    rekeying = false;
     queue = [];
     clearTimeout(retryTimer);
     clearTimeout(flushTimer);
@@ -473,6 +488,7 @@ export function initLive(options = {}) {
   function reconnect() {
     if (!roomId || closed) return;
     keyRefused = false;
+    rekeying = false;
     clearTimeout(retryTimer);
     retryTimer = 0;
     connected = false;

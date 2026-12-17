@@ -265,15 +265,22 @@ export function initUiBuilder({
   }
 
   /** Report the person's own board moves (scroll, zoom) to the live room. */
+  function reportViewportChanged() {
+    followAppliedScroll = null;
+    if (typeof onViewportChanged === "function") onViewportChanged();
+  }
+
   function notifyViewportChanged() {
     if (typeof onViewportChanged !== "function") return;
     const applied = followAppliedScroll;
-    if (
-      applied &&
-      Math.abs(stage.scrollLeft - applied.left) < 2 &&
-      Math.abs(stage.scrollTop - applied.top) < 2
-    ) {
-      return;
+    if (applied) {
+      followAppliedScroll = null;
+      if (
+        Math.abs(stage.scrollLeft - applied.left) < 2 &&
+        Math.abs(stage.scrollTop - applied.top) < 2
+      ) {
+        return;
+      }
     }
     onViewportChanged();
   }
@@ -643,7 +650,7 @@ export function initUiBuilder({
     state.zoom = next;
     renderScreens();
     if (options.fromFollow !== true) centerActiveBoard();
-    if (options.user === true) notifyViewportChanged();
+    if (options.user === true) reportViewportChanged();
   }
 
   document.querySelectorAll("#builder-zoom [data-zoom]").forEach((button) => {
