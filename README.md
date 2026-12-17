@@ -535,6 +535,11 @@ no email, no database and no sign-up.
   memory for the session only — never in the page, the link or storage — so a
   reload asks for it again. Rooms created without a passphrase behave exactly
   as before.
+- **QR code.** A **QR code** button beside **Copy link** draws the offered link
+  (edit or view-only, whichever the sheet is showing) on a canvas with a quiet
+  zone, computed entirely in the browser: no dependency, no network call. The
+  passphrase is never part of the link, so the code cannot leak it, and a
+  regenerated link redraws the code live.
 - **Join from a link.** Opening `#room=<id>` asks for a name, remembers it in
   `localStorage` as `paint.painterName` (trimmed, 24 characters, default
   Painter), shows the room's page name and how many are already there, then
@@ -653,7 +658,9 @@ confirmation keeps the room, accepting deletes it and closes the open stream,
 returns the view-only viewer to an unlocked local page, and leaves both local
 pages unchanged. A fourth browser then joins a passphrase-protected room: the
 join prompt asks for the passphrase, a wrong one is refused in place, the right
-one joins live, and the secret never reaches the link or storage. The API job
+one joins live, and the secret never reaches the link or storage. The QR
+button beside Copy link draws the offered link on a canvas with a quiet zone,
+redraws when the link is regenerated and toggles away. The API job
 starts the in-memory collaboration server and
 checks room creation, the separate view-only capability (read-only reads,
 viewer presence, live events and `403` on ops), op replay in order, duplicate
@@ -667,9 +674,11 @@ presence, stream and revoke, `429` after repeated wrong attempts, and the
 passphrase itself never echoed), that plain rooms are unchanged, and that
 `server/`, `tools/`, `package.json` and the `Dockerfile` are not served.
 `tests.html` additionally proves that a remote op cannot reach the prototype
-chain — by path or inside a value — and that page text and token values cannot
+chain — by path or inside a value — that page text and token values cannot
 break out of a CSS declaration, a CSS or Swift comment, a Swift string literal,
-or the exported prototype's single `<script>`.
+or the exported prototype's single `<script>`, and that the QR writer sizes a
+link to the smallest matrix that holds it while keeping the finder rings, the
+timing lines and the dark module in place.
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the checks on
 every push. The live site above is the FreeMilk public site: tap **Publish** in

@@ -87,7 +87,7 @@ export function symmetryPoint(point, op, width, height) {
 }
 
 export class PaintView {
-  constructor({ main, overlay, stage, store, onViewChange, onCurveChange, onPickColor, onUseColor }) {
+  constructor({ main, overlay, stage, store, onViewChange, onCurveChange, onPickColor, onUseColor, onUserViewport }) {
     this.main = main;
     this.overlay = overlay;
     this.stage = stage;
@@ -96,6 +96,10 @@ export class PaintView {
     this.onCurveChange = onCurveChange || (() => {});
     this.onPickColor = onPickColor || (() => {});
     this.onUseColor = onUseColor || (() => {});
+    // The person moved the viewport themselves (a two-finger pan or zoom, a
+    // wheel scroll): a live room uses this to stop following and to publish the
+    // new view. Programmatic fits do not go through here.
+    this.onUserViewport = onUserViewport || (() => {});
 
     this.dpr = Math.min(3, window.devicePixelRatio || 1);
     this.cssWidth = 1;
@@ -257,6 +261,8 @@ export class PaintView {
     this.clearOverlay();
     this.drawGuides();
     this.drawCurveDraft();
+    // Comment pins are overlays: drawn last, never part of the painting.
+    if (this.commentsApi) this.commentsApi.drawPins(this);
   }
 
   clearOverlay() {
@@ -427,6 +433,8 @@ export class PaintView {
 
   onPointerDown(event) {
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    // A comment pin is being placed, or a pin was tapped to open its sheet.
+    if (this.commentsApi && this.commentsApi.onPaperPointerDown(this, event)) return;
     if (this.style.tool === "eyedropper") {
       this.pickColor(event);
       return;
@@ -478,6 +486,17 @@ export class PaintView {
   }
 
   onPointerMove(event) {
+    if (
+      !this.gesture &&
+      !this.stroke &&
+      !this.curve &&
+      !this.shape &&
+      this.style.tool !== "eyedropper" &&
+      this.commentsApi &&
+      this.commentsApi.updateHover(this, event)
+    ) {
+      return;
+    }
     const entry = this.pointers.get(event.pointerId);
     if (entry) {
       const point = this.pointerPoint(event);
@@ -1140,6 +1159,7 @@ export class PaintView {
     const pointers = [...this.pointers.values()];
     if (pointers.length < 2) return;
     this.autoFit = false;
+    this.onUserViewport();
     const [first, second] = pointers;
     this.gesture = {
       first: first.id,
@@ -1170,6 +1190,7 @@ export class PaintView {
     this.panY = mid.y - docMidY * zoom;
     this.render();
     this.onViewChange({ zoom: this.zoom });
+    this.onUserViewport();
   }
 
   bindWheel() {
@@ -1177,6 +1198,7 @@ export class PaintView {
       "wheel",
       (event) => {
         event.preventDefault();
+        this.onUserViewport();
         if (event.ctrlKey || event.metaKey) {
           const point = this.pointerPoint(event);
           this.zoomAt(point.x, point.y, Math.exp(-event.deltaY * 0.01));

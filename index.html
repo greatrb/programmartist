@@ -70,6 +70,9 @@
           <button class="icon-btn" id="btn-redo" type="button" aria-label="Redo" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6 4.5 4.5L16 15" /><path d="M20.5 10.5H11a5.5 5.5 0 0 0 0 11h2" /></svg>
           </button>
+          <button class="icon-btn" id="btn-comments" type="button" aria-label="Comments" title="Comments">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 5.5h15v9.5h-8.6L6.5 19v-4H4.5Z" /><circle cx="17.8" cy="5.6" r="2.4" /></svg>
+          </button>
           <button class="icon-btn" id="btn-layers" type="button" aria-label="Layers">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.6L12 12.2 3.5 7.6 12 3Z" /><path d="m4 12.4 8 4.3 8-4.3" /><path d="m4 16.7 8 4.3 8-4.3" /></svg>
             <span class="badge" id="layer-count">1</span>
@@ -113,6 +116,9 @@
         <div class="topbar-actions">
           <button class="icon-btn" id="ui-share-btn" type="button" aria-label="Share this page" title="Share this page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6" /><path d="M11 6.5 13.5 4a3.8 3.8 0 0 1 5.4 5.4L16.5 12" /><path d="M7.5 12 5 14.5a3.8 3.8 0 0 0 5.4 5.4L13 17.5" /></svg>
+          </button>
+          <button class="icon-btn" id="ui-btn-comments" type="button" aria-label="Comments" title="Comments">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 5.5h15v9.5h-8.6L6.5 19v-4H4.5Z" /><circle cx="17.8" cy="5.6" r="2.4" /></svg>
           </button>
           <button class="icon-btn" id="ui-btn-new-page" type="button" aria-label="New" title="New page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="2" /><path d="M12 8v8M8 12h8" /></svg>
@@ -408,6 +414,24 @@
         <span class="field-label" id="history-count">0 of 10 snapshots</span>
       </div>
       <div class="history-list" id="history-list"></div>
+    </section>
+
+    <section class="sheet tall ui-sheet" id="sheet-comments" aria-hidden="true" aria-labelledby="comments-title">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="comments-title">Comments</h2>
+        <button class="icon-btn small" data-close type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="hint">Pinned comments sit on the paper or on a screen. Everyone in the room can add, resolve or delete one; pins are never exported.</p>
+      <div class="field-row log-head">
+        <span class="field-label" id="comments-count">No comments yet</span>
+      </div>
+      <button class="btn wide accent" id="btn-add-comment" type="button">Add a comment pin</button>
+      <p class="hint tight" id="comments-note" hidden>This link is view-only, so comments are read-only here.</p>
+      <div class="comments-list" id="comments-list"></div>
+      <p class="hint" id="comments-empty" hidden>Tap “Add a comment pin”, then pick a point on the paper or a screen and type a short note.</p>
     </section>
 
     <section class="sheet" id="sheet-export" aria-hidden="true" aria-labelledby="export-title">
@@ -864,10 +888,24 @@
           <input class="text-input" id="share-link-input" type="text" readonly />
         </label>
         <p class="hint tight" id="share-expiry" role="status" aria-live="polite" hidden></p>
+        <div id="share-key-state" hidden>
+          <p class="hint tight" id="share-key-status" role="status" aria-live="polite"></p>
+          <label class="field">
+            <span class="field-label">New passphrase</span>
+            <input class="text-input" id="share-new-passphrase" type="text" autocomplete="off" spellcheck="false" maxlength="128" placeholder="leave empty to remove protection" />
+            <span class="hint tight">Only a salted digest is kept on the server; the text stays in this browser's memory for the session — never in the page, the link or storage. Every connected browser must present the new passphrase on its next request, and anyone holding only the old one is asked for it at their next join.</span>
+          </label>
+          <button class="btn ghost" id="share-key-change" type="button">Change passphrase</button>
+        </div>
         <div class="button-row share-actions">
           <button class="btn accent" id="share-copy" type="button">Copy link</button>
+          <button class="btn ghost" id="share-qr-btn" type="button" aria-expanded="false" aria-controls="share-qr-wrap">QR code</button>
           <button class="btn ghost" id="share-leave" type="button">Leave</button>
           <button class="btn ghost danger" id="share-revoke" type="button">Revoke link</button>
+        </div>
+        <div class="share-qr" id="share-qr-wrap" hidden>
+          <canvas id="share-qr" aria-label="QR code for the collaboration link"></canvas>
+          <span class="hint tight">Scan with a phone camera to open this link.</span>
         </div>
       </div>
       <p class="hint" id="share-note">Anyone with the link can edit, with no account or sign-up. The link lives while the server is running; revoke it in this sheet or leave the room unused for 12 hours, and save a copy if the design matters.</p>
@@ -886,7 +924,7 @@
       <form id="join-form">
         <p class="join-room-name" id="join-room-name">Join “Untitled”</p>
         <p class="hint tight" id="join-room-count"></p>
-        <label class="field">
+        <label class="field" id="join-name-field">
           <span class="field-label">Your name</span>
           <input class="text-input" id="join-name-input" type="text" maxlength="24" autocomplete="nickname" placeholder="Painter" />
         </label>
@@ -979,6 +1017,19 @@
     </section>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <section class="comment-composer" id="comment-composer" role="dialog" aria-label="New comment" hidden>
+      <div class="comment-composer-head">
+        <span class="comment-composer-place" id="comment-place">On paper</span>
+        <span class="comment-composer-as" id="comment-as"></span>
+      </div>
+      <textarea class="text-input" id="comment-text" rows="3" maxlength="280" placeholder="Short note (⌘/Ctrl+Enter to add)" autocomplete="off"></textarea>
+      <div class="comment-composer-actions">
+        <button class="btn small ghost" id="comment-cancel" type="button">Cancel</button>
+        <button class="btn small accent" id="comment-add" type="button">Add pin</button>
+      </div>
+    </section>
+
     <section class="save-warning" id="save-warning" role="alertdialog" aria-modal="false" aria-labelledby="save-warning-title" hidden>
       <div class="save-warning-copy">
         <strong id="save-warning-title">This page is not saved</strong>

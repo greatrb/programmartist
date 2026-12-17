@@ -10,11 +10,15 @@
 // is created, the server checks it on every request that touches the room, and
 // everyone who joins types it into the join prompt. The passphrase is kept in
 // memory for the session only — never in the page, the link or this browser's
-// storage. The Share sheet shows when the link expires and can revoke it,
-// deleting the room and closing every open stream while leaving local pages
-// untouched.
+// storage. The Share sheet can also rotate or remove that passphrase on the
+// live room: the server re-keys it, every connected browser must present the
+// new passphrase on its next request, and a viewer holding only the old one is
+// asked for it at their next join. The Share sheet shows when the link expires
+// and can revoke it, deleting the room and closing every open stream while
+// leaving local pages untouched.
 
 import { closeSheetFocus, openSheetFocus, trapSheetTab } from "./ui-focus.js";
+import { drawQr } from "./qr.js";
 
 const $ = (id) => document.getElementById(id);
 const OWNED_KEY = "paint.roomOwned";
@@ -33,7 +37,10 @@ function formatExpiry(value) {
 export async function api(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const headers = { ...(options.headers || {}) };
-  const key = headersFor(path);
+  // The session passphrase is attached automatically, but a caller that passes
+  // its own x-room-key wins — the re-key request presents the old passphrase
+  // while the new one is already what this browser holds in memory.
+  const key = headers["x-room-key"] === undefined ? headersFor(path) : null;
   if (key) Object.assign(headers, key);
   let body;
   if (options.body !== undefined) {
@@ -84,6 +91,9 @@ let joined = false;
 let localBackup = null;
 let currentExpiresAt = "";
 let currentPassphrase = "";
+let currentProtected = false;
+let rekeyJoin = false;
+let shareQrOpen = false;
 let shareOpen = false;
 let joinOpen = false;
 let lastShareFocus = null;
@@ -180,6 +190,33 @@ function shareLink(id) {
   return `${location.origin}${location.pathname}${location.search}#room=${encodeURIComponent(id)}`;
 }
 
+/**
+ * Draw the offered link (edit or view-only, whatever the sheet shows) as a QR
+ * code on the sheet's canvas. The link never carries the passphrase, so the
+ * code cannot leak it; a regenerated link re-renders here on every pass.
+ */
+function renderShareQr() {
+  const wrap = $("share-qr-wrap");
+  const canvas = $("share-qr");
+  const button = $("share-qr-btn");
+  if (!wrap || !canvas || !button) return;
+  const linkInput = $("share-link-input");
+  const link = linkInput ? linkInput.value : "";
+  const show = shareQrOpen && Boolean(link) && Boolean(currentRoomId);
+  wrap.hidden = !show;
+  button.setAttribute("aria-expanded", String(show));
+  const note = wrap.querySelector(".hint");
+  if (!show) return;
+  try {
+    drawQr(canvas, link);
+    canvas.hidden = false;
+    if (note) note.textContent = "Scan with a phone camera to open this link.";
+  } catch (error) {
+    canvas.hidden = true;
+    if (note) note.textContent = error.message || "This link could not be drawn as a QR code.";
+  }
+}
+
 function renderShare() {
   const panel = $("share-room-panel");
   const createPanel = $("share-create-panel");
@@ -215,9 +252,26 @@ function renderShare() {
       }
     }
     if (accessNote) accessNote.textContent = viewLink ? SHARE_VIEW_NOTE : SHARE_EDIT_NOTE;
+    const keyState = $("share-key-state");
+    if (keyState) {
+      const showKey = currentProtected === true;
+      keyState.hidden = !showKey;
+      const keyStatus = $("share-key-status");
+      const keyButton = $("share-key-change");
+      if (showKey) {
+        if (keyStatus) {
+          keyStatus.textContent = viewLink
+            ? "This room asks for a passphrase; a view-only link cannot change it."
+            : "This room asks for a passphrase; share it separately from the link.";
+        }
+        if (keyButton) keyButton.disabled = Boolean(viewLink);
+      }
+    }
+    renderShareQr();
   } else {
     panel.hidden = true;
     createPanel.hidden = false;
+    shareQrOpen = false;
     if (expiry) {
       expiry.hidden = true;
       expiry.textContent = "";
@@ -229,6 +283,7 @@ function renderShare() {
           : "Create a link for this page. Anyone with it can edit; no account is needed.";
     }
     if (accessNote) accessNote.textContent = shareAccess === "view" ? SHARE_VIEW_NOTE : SHARE_EDIT_NOTE;
+    renderShareQr();
   }
 }
 
@@ -238,6 +293,7 @@ function refreshShareExpiry(id) {
     .then((data) => {
       if (id !== currentRoomId) return;
       if (data && typeof data.expiresAt === "string") currentExpiresAt = data.expiresAt;
+      if (data) currentProtected = data.protected === true;
       if (shareOpen) renderShare();
     })
     .catch((error) => {
@@ -296,15 +352,25 @@ function openJoinDialog(id, data, options = {}) {
     lastJoinFocus = document.activeElement;
   }
   pendingJoin = { id, room: data || null };
+  const rekey = options.rekey === true;
+  rekeyJoin = rekey;
+  const nameField = $("join-name-field");
   const nameInput = $("join-name-input");
+  if (nameField) nameField.hidden = rekey;
   if (nameInput) nameInput.value = loadPainterName();
   const keyField = $("join-passphrase-field");
   const keyInput = $("join-passphrase");
-  const needsKey = options.needsPassphrase === true;
+  const needsKey = options.needsPassphrase === true || rekey;
   if (keyField) keyField.hidden = !needsKey;
   if (keyInput) keyInput.value = "";
   const roomName = $("join-room-name");
-  if (roomName) roomName.textContent = needsKey ? "Join a protected room" : `Join “${(data && data.name) || "Untitled"}”`;
+  if (roomName) {
+    roomName.textContent = rekey
+      ? "The passphrase changed"
+      : needsKey
+        ? "Join a protected room"
+        : `Join “${(data && data.name) || "Untitled"}”`;
+  }
   const count = data && Array.isArray(data.presence) ? data.presence.length : 0;
   const countEl = $("join-room-count");
   const viewOnly = data && data.readOnly === true;
@@ -312,10 +378,16 @@ function openJoinDialog(id, data, options = {}) {
     const here = count
       ? `${count} painter${count === 1 ? "" : "s"} already here. Choose the name they will see.`
       : "Be the first to join. Choose the name they will see.";
-    countEl.textContent = needsKey ? "This room asks for its passphrase before it opens." : viewOnly ? `${here} This link is view only.` : here;
+    countEl.textContent = rekey
+      ? "Type the passphrase this room asks for now. Whoever changed it gives it to you separately."
+      : needsKey
+        ? "This room asks for its passphrase before it opens."
+        : viewOnly
+          ? `${here} This link is view only.`
+          : here;
   }
   const submit = $("join-form")?.querySelector('button[type="submit"]');
-  if (submit) submit.textContent = needsKey ? "Join the page" : viewOnly ? "View the page" : "Join the page";
+  if (submit) submit.textContent = rekey ? "Rejoin the page" : needsKey ? "Join the page" : viewOnly ? "View the page" : "Join the page";
   const status = $("join-status");
   if (status) status.textContent = "";
   sheet.setAttribute("role", "dialog");
@@ -341,6 +413,9 @@ function closeJoinDialog(options = {}) {
   sheet.setAttribute("aria-hidden", "true");
   scrim.classList.remove("open");
   joinOpen = false;
+  rekeyJoin = false;
+  const nameField = $("join-name-field");
+  if (nameField) nameField.hidden = false;
   const restore = options.restoreFocus === false ? null : lastJoinFocus;
   lastJoinFocus = null;
   closeSheetFocus();
@@ -384,6 +459,7 @@ async function sharePage() {
     currentAccess = requestedAccess === "view" && currentViewId ? "view" : "edit";
     currentExpiresAt = typeof created.expiresAt === "string" ? created.expiresAt : "";
     currentPassphrase = passphrase;
+    currentProtected = created.protected === true;
     readOnlySession = false;
     currentName = "owner";
     isOwner = true;
@@ -426,6 +502,7 @@ async function joinFromHash() {
       currentViewId = typeof data.viewId === "string" ? data.viewId : "";
       currentAccess = "edit";
       currentExpiresAt = typeof data.expiresAt === "string" ? data.expiresAt : "";
+      currentProtected = data && data.protected === true;
       readOnlySession = false;
       currentName = "owner";
       isOwner = true;
@@ -441,6 +518,7 @@ async function joinFromHash() {
         currentAccess = "edit";
         currentExpiresAt = "";
         currentPassphrase = "";
+        currentProtected = false;
         readOnlySession = false;
         currentName = "";
         isOwner = false;
@@ -464,6 +542,10 @@ async function joinFromHash() {
 }
 
 async function confirmJoin() {
+  if (rekeyJoin) {
+    await confirmRekey();
+    return;
+  }
   if (!pendingJoin) return;
   const input = $("join-name-input");
   const name = (input && input.value ? input.value.trim().slice(0, 24) : "") || "Painter";
@@ -485,6 +567,7 @@ async function confirmJoin() {
     currentAccess = readOnly ? "view" : "edit";
     currentExpiresAt = typeof data.expiresAt === "string" ? data.expiresAt : "";
     currentPassphrase = passphrase;
+    currentProtected = data && data.protected === true;
     readOnlySession = readOnly;
     currentName = displayName;
     isOwner = owner;
@@ -525,9 +608,79 @@ async function confirmJoin() {
   }
 }
 
+/**
+ * The join dialog answered with the passphrase this room now asks for. The
+ * page on screen is left alone — the stream replays whatever was missed — so
+ * this is only a check of the passphrase, an update of what this browser holds
+ * in memory, and a reconnect.
+ */
+async function confirmRekey() {
+  if (!pendingJoin) return;
+  const keyInput = $("join-passphrase");
+  const passphrase = keyInput && typeof keyInput.value === "string" ? keyInput.value.trim() : "";
+  const id = pendingJoin.id;
+  const status = $("join-status");
+  if (status) status.textContent = "Rejoining…";
+  try {
+    const data = await api(`/api/rooms/${encodeURIComponent(id)}`, {
+      headers: passphrase ? { "x-room-key": passphrase } : {},
+    });
+    if (id !== currentRoomId) return;
+    currentPassphrase = passphrase;
+    currentProtected = data && data.protected === true;
+    if (data && typeof data.expiresAt === "string") currentExpiresAt = data.expiresAt;
+    closeJoinDialog({ restoreFocus: false });
+    if (typeof room?.onKeyUpdated === "function") room.onKeyUpdated();
+    notify("Rejoined the live room with the new passphrase.");
+  } catch (error) {
+    if (id !== currentRoomId) return;
+    if (error.status === 403 && error.data && error.data.passphraseRequired) {
+      const keyField = $("join-passphrase-field");
+      if (keyField) keyField.hidden = false;
+      const keyFieldInput = $("join-passphrase");
+      if (keyFieldInput) keyFieldInput.focus({ preventScroll: true });
+    }
+    if (error.status === 404) {
+      endRoom("That collaboration link is no longer live.");
+      return;
+    }
+    if (status) status.textContent = error.message || "That passphrase does not open this room.";
+  }
+}
+
+/**
+ * The live room refused this browser's passphrase. A browser that already
+ * holds the passphrase the room asks for now — the one that rotated it —
+ * rejoins quietly; everyone else is shown the join prompt for the new text.
+ */
+function askForKey() {
+  if (!currentRoomId || joinOpen) return;
+  const id = currentRoomId;
+  api(`/api/rooms/${encodeURIComponent(id)}`)
+    .then((data) => {
+      if (id !== currentRoomId) return;
+      currentProtected = data && data.protected === true;
+      if (typeof room?.onKeyUpdated === "function") room.onKeyUpdated();
+    })
+    .catch((error) => {
+      if (id !== currentRoomId) return;
+      if (error.status === 404) {
+        endRoom("That collaboration link is no longer live.");
+        return;
+      }
+      if (error.status === 403 && error.data && error.data.passphraseRequired) {
+        openJoinDialog(id, null, { needsPassphrase: true, rekey: true });
+        return;
+      }
+      notify(error.message || "The live room refused this browser's passphrase.");
+    });
+}
+
 function clearShareKeyField() {
   const keyInput = $("share-passphrase");
   if (keyInput) keyInput.value = "";
+  const nextInput = $("share-new-passphrase");
+  if (nextInput) nextInput.value = "";
 }
 
 function leaveRoom() {
@@ -543,6 +696,7 @@ function leaveRoom() {
   shareAccess = "edit";
   currentExpiresAt = "";
   currentPassphrase = "";
+  currentProtected = false;
   clearShareKeyField();
   readOnlySession = false;
   currentName = "";
@@ -565,6 +719,7 @@ function endRoom(message) {
   shareAccess = "edit";
   currentExpiresAt = "";
   currentPassphrase = "";
+  currentProtected = false;
   clearShareKeyField();
   readOnlySession = false;
   currentName = "";
@@ -601,6 +756,57 @@ async function revokeShare() {
     else notify(error.message || "That collaboration link could not be revoked.");
   } finally {
     if (revokingId === id) revokingId = "";
+  }
+}
+
+/**
+ * Rotate or remove the live room's passphrase from the Share sheet. The new
+ * text is confirmed first, kept only as this browser's in-memory session
+ * passphrase and on the server as a fresh salted digest, and never written
+ * into the page, the link or storage.
+ */
+async function changeShareKey() {
+  if (!room || !currentRoomId) return;
+  if (readOnlySession || currentAccess === "view") {
+    notify("This collaboration link is view-only.");
+    return;
+  }
+  const input = $("share-new-passphrase");
+  const next = input && typeof input.value === "string" ? input.value.trim().slice(0, 128) : "";
+  const removing = !next;
+  const confirmed = window.confirm(
+    removing
+      ? "Remove this room's passphrase? Every connected browser must present a passphrase on its next request, and the room then opens without one."
+      : "Change this room's passphrase? Every connected browser must present the new passphrase on its next request, and anyone holding only the old one is asked for it at their next join.",
+  );
+  if (!confirmed) return;
+  const id = currentRoomId;
+  const previous = currentPassphrase;
+  // The new passphrase is what this browser presents from now on, so it is in
+  // memory before the server answers and any reconnect already uses it. The
+  // request itself presents the old passphrase, which is what the room still
+  // checks while it re-keys.
+  currentPassphrase = next;
+  try {
+    const result = await api(`/api/rooms/${encodeURIComponent(id)}/key`, {
+      method: "POST",
+      body: { passphrase: next },
+      headers: previous ? { "x-room-key": previous } : {},
+    });
+    if (id !== currentRoomId) return;
+    currentProtected = Boolean(result && result.protected);
+    if (input) input.value = "";
+    if (shareOpen) renderShare();
+    notify(
+      removing
+        ? "Passphrase removed — this room no longer asks for one."
+        : "Passphrase changed. Share the new one separately from the link.",
+    );
+  } catch (error) {
+    if (id !== currentRoomId) return;
+    currentPassphrase = previous;
+    if (error.status === 404) endRoom("That collaboration link is no longer live.");
+    else notify(error.message || "The passphrase could not be changed.");
   }
 }
 
@@ -654,8 +860,13 @@ export function initRoom(options = {}) {
       }
     }
   });
+  $("share-qr-btn")?.addEventListener("click", () => {
+    shareQrOpen = !shareQrOpen;
+    renderShareQr();
+  });
   $("share-leave")?.addEventListener("click", () => leaveRoom());
   $("share-revoke")?.addEventListener("click", () => revokeShare());
+  $("share-key-change")?.addEventListener("click", () => changeShareKey());
   $("join-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     confirmJoin();
@@ -710,6 +921,7 @@ export function initRoom(options = {}) {
     isReadOnly: () => readOnlySession,
     access: () => currentAccess,
     expiresAt: () => currentExpiresAt,
+    askForKey,
     joinFromHash,
     actor: () => (typeof room?.getActor === "function" ? room.getActor() : ""),
   };

@@ -200,7 +200,7 @@ async function handleApi(request, response, url) {
     return;
   }
 
-  const match = pathname.match(/^\/api\/rooms\/([^/]+)(?:\/(ops|events|presence))?$/);
+  const match = pathname.match(/^\/api\/rooms\/([^/]+)(?:\/(ops|events|presence|key))?$/);
   if (!match) throw new HttpError(404, "Not found.");
   let roomId;
   try {
@@ -243,6 +243,18 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (sub === "key") {
+    // Rotating or removing the room passphrase: the current one is checked by
+    // findAccess through the same header, the edit role inside setRoomKey.
+    if (method === "POST") {
+      const body = await readJson(request, BODY_LIMITS.small);
+      if (typeof body.passphrase !== "string") throw new HttpError(400, "Send the new passphrase, empty to remove it.");
+      json(response, 200, rooms.setRoomKey(roomId, key, body.passphrase));
+      return;
+    }
+    throw new HttpError(405, "Method not allowed.");
+  }
+
   if (sub === "presence") {
     if (method === "POST") {
       const body = await readJson(request, BODY_LIMITS.small);
@@ -250,6 +262,7 @@ async function handleApi(request, response, url) {
         name: body.name,
         mode: body.mode,
         selection: body.selection,
+        viewport: body.viewport,
       }, key);
       json(response, 200, { presence });
       return;

@@ -420,7 +420,7 @@ test("collaboration rooms", async (t) => {
     assert.equal(created.status, 201);
     const id = encodeURIComponent(created.data.id);
     let refused = null;
-    for (let index = 0; index < 130; index += 1) {
+    for (let index = 0; index < 260; index += 1) {
       const touched = await request(`/api/rooms/${id}/presence`, {
         method: "POST",
         body: { actor: "flood-actor", name: "Flood", mode: "paint" },
@@ -551,6 +551,93 @@ test("collaboration rooms", async (t) => {
     assert.equal(revoked.data.ok, true);
     const gone = await request(`/api/rooms/${encodeURIComponent(id)}`, { headers: key });
     assert.equal(gone.status, 404);
+  });
+
+  await t.test("a live room's passphrase can be rotated and removed", async () => {
+    const created = await createRoomTolerant({
+      doc: minimalDoc("Rotating room"),
+      actor: "owner-actor",
+      passphrase: "first secret",
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    const id = encodeURIComponent(created.data.id);
+    const viewId = encodeURIComponent(created.data.viewId);
+    const first = { "x-room-key": "first secret" };
+
+    // A view-only capability cannot re-key the room.
+    const viewer = await request(`/api/rooms/${viewId}/key`, {
+      method: "POST",
+      headers: first,
+      body: { passphrase: "second secret" },
+    });
+    assert.equal(viewer.status, 403);
+    assert.equal(viewer.data.error, "This is a view-only collaboration link.");
+
+    // Rotating with the current passphrase re-keys the live room; the answer
+    // never echoes the new text either.
+    const rotated = await request(`/api/rooms/${id}/key`, {
+      method: "POST",
+      headers: first,
+      body: { passphrase: "second secret" },
+    });
+    assert.equal(rotated.status, 200, JSON.stringify(rotated.data));
+    assert.equal(rotated.data.ok, true);
+    assert.equal(rotated.data.protected, true);
+    assert.ok(!JSON.stringify(rotated.data).includes("second secret"), "the response never echoes the passphrase");
+
+    // The old passphrase is refused at once; the new one opens the room.
+    const stale = await request(`/api/rooms/${id}`, { headers: first });
+    assert.equal(stale.status, 403);
+    assert.equal(stale.data.passphraseRequired, true);
+    const second = { "x-room-key": "second secret" };
+    const fresh = await request(`/api/rooms/${id}`, { headers: second });
+    assert.equal(fresh.status, 200, JSON.stringify(fresh.data));
+    assert.equal(fresh.data.protected, true);
+
+    // An open stream closes with a rekeyed event when the passphrase changes,
+    // so every connected browser rejoins and presents what it holds.
+    const stream = streamText(`/api/rooms/${id}/events?since=0`, "event: rekeyed", 6000, second);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const rotated2 = await request(`/api/rooms/${id}/key`, {
+      method: "POST",
+      headers: second,
+      body: { passphrase: "third secret" },
+    });
+    assert.equal(rotated2.status, 200, JSON.stringify(rotated2.data));
+    const events = await stream;
+    assert.ok(events.includes("event: rekeyed"), "the stream is told the passphrase changed");
+    const third = { "x-room-key": "third secret" };
+
+    // Removing the protection leaves the room open without any passphrase.
+    const removed = await request(`/api/rooms/${id}/key`, {
+      method: "POST",
+      headers: third,
+      body: { passphrase: "" },
+    });
+    assert.equal(removed.status, 200, JSON.stringify(removed.data));
+    assert.equal(removed.data.ok, true);
+    assert.equal(removed.data.protected, false);
+    const open = await request(`/api/rooms/${id}`);
+    assert.equal(open.status, 200);
+    assert.equal(open.data.protected, false);
+    assert.equal(open.data.name, "Rotating room");
+
+    // An overlong new passphrase is refused before the room is touched.
+    const created2 = await createRoomTolerant({
+      doc: minimalDoc("Still rotating"),
+      actor: "owner-actor",
+      passphrase: "again",
+    });
+    assert.equal(created2.status, 201);
+    const id2 = encodeURIComponent(created2.data.id);
+    const tooLong = await request(`/api/rooms/${id2}/key`, {
+      method: "POST",
+      headers: { "x-room-key": "again" },
+      body: { passphrase: "x".repeat(129) },
+    });
+    assert.equal(tooLong.status, 400);
+    const untouched = await request(`/api/rooms/${id2}`, { headers: { "x-room-key": "again" } });
+    assert.equal(untouched.status, 200, "a refused rotation leaves the room's passphrase as it was");
   });
 
   await t.test("a room without a passphrase behaves exactly as before", async () => {

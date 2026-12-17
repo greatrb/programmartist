@@ -198,6 +198,7 @@ export function initUiBuilder({
   onOpenDocument = null,
   onVisibilityChange = null,
   onPresent = null,
+  onViewportChanged = null,
 }) {
   const root = $("builder");
   const stage = $("builder-stage");
@@ -218,9 +219,63 @@ export function initUiBuilder({
   let boardObserver = null;
   const libraryVariant = new Map();
   const state = { codeTab: "html", codeScope: "page", aiTab: "agent", paintVisible: true, zoom: null };
+  // The board scroll a follow application last wrote, so a scroll listener can
+  // tell its own echo from the person scrolling the board themselves.
+  let followAppliedScroll = null;
 
   function setActiveScreen(id) {
     if (id && store.activeScreenId !== id) store.setActiveScreen(id);
+  }
+
+  /** The board position a follower needs: scroll as fractions of its range. */
+  function boardScrollFractions() {
+    const rangeX = stage.scrollWidth - stage.clientWidth;
+    const rangeY = stage.scrollHeight - stage.clientHeight;
+    return {
+      fx: rangeX > 0 ? Math.round((stage.scrollLeft / rangeX) * 1000) / 1000 : null,
+      fy: rangeY > 0 ? Math.round((stage.scrollTop / rangeY) * 1000) / 1000 : null,
+    };
+  }
+
+  function getBoardViewport() {
+    const fractions = boardScrollFractions();
+    return { mode: "builder", screenId: store.activeScreenId, zoom: state.zoom, fx: fractions.fx, fy: fractions.fy };
+  }
+
+  /** Put this board where a followed painter is: their screen, zoom and scroll. */
+  function applyBoardViewport(viewport) {
+    if (!viewport || typeof viewport !== "object") return;
+    if (
+      viewport.screenId &&
+      (store.doc.screens || []).some((screen) => screen.id === viewport.screenId && screen.visible !== false)
+    ) {
+      setActiveScreen(viewport.screenId);
+    }
+    const zoom = viewport.zoom == null ? null : clamp(Number(viewport.zoom) || 1, 0.1, 2);
+    setBoardZoom(zoom, { fromFollow: true });
+    const rangeX = stage.scrollWidth - stage.clientWidth;
+    const rangeY = stage.scrollHeight - stage.clientHeight;
+    const left = viewport.fx != null && rangeX > 0 ? Number(viewport.fx) * rangeX : stage.scrollLeft;
+    const top = viewport.fy != null && rangeY > 0 ? Number(viewport.fy) * rangeY : stage.scrollTop;
+    const clampedLeft = Math.max(0, Math.min(Math.max(0, rangeX), left));
+    const clampedTop = Math.max(0, Math.min(Math.max(0, rangeY), top));
+    followAppliedScroll = { left: Math.round(clampedLeft), top: Math.round(clampedTop) };
+    stage.scrollLeft = clampedLeft;
+    stage.scrollTop = clampedTop;
+  }
+
+  /** Report the person's own board moves (scroll, zoom) to the live room. */
+  function notifyViewportChanged() {
+    if (typeof onViewportChanged !== "function") return;
+    const applied = followAppliedScroll;
+    if (
+      applied &&
+      Math.abs(stage.scrollLeft - applied.left) < 2 &&
+      Math.abs(stage.scrollTop - applied.top) < 2
+    ) {
+      return;
+    }
+    onViewportChanged();
   }
 
   function setPaintVisible(visible) {
@@ -321,6 +376,7 @@ export function initUiBuilder({
       renderAgent();
       selectAiTab(state.aiTab);
     }
+    if (id === "sheet-comments" && window.paintComments) window.paintComments.renderSheet();
     sheet.classList.add("open");
     sheet.setAttribute("aria-hidden", "false");
     scrim.hidden = false;
@@ -472,6 +528,7 @@ export function initUiBuilder({
         unmountBoardShell(shell);
       }
     }
+    if (window.paintComments) window.paintComments.syncScreens();
     syncChrome();
     syncZoom();
     const remoteSelection = selectedNodeId
@@ -508,6 +565,7 @@ export function initUiBuilder({
       info.scale,
       boardOptionsFor(doc, screen, selectedLocked, remoteSelections),
     );
+    if (window.paintComments) window.paintComments.syncScreens();
     syncChrome();
   }
 
@@ -581,21 +639,22 @@ export function initUiBuilder({
     });
   }
 
-  function setBoardZoom(next) {
+  function setBoardZoom(next, options = {}) {
     state.zoom = next;
     renderScreens();
-    centerActiveBoard();
+    if (options.fromFollow !== true) centerActiveBoard();
+    if (options.user === true) notifyViewportChanged();
   }
 
   document.querySelectorAll("#builder-zoom [data-zoom]").forEach((button) => {
     button.addEventListener("click", () => {
       const mode = button.dataset.zoom;
       if (mode === "fit") {
-        setBoardZoom(null);
+        setBoardZoom(null, { user: true });
         return;
       }
       if (mode === "actual") {
-        setBoardZoom(1);
+        setBoardZoom(1, { user: true });
         return;
       }
       const current = state.zoom == null ? activeBoardScale() : state.zoom;
@@ -605,7 +664,7 @@ export function initUiBuilder({
           ? ZOOM_STEPS.find((value) => value > current + 0.001)
           : [...ZOOM_STEPS].reverse().find((value) => value < current - 0.001);
       if (step == null) return;
-      setBoardZoom(step);
+      setBoardZoom(step, { user: true });
     });
   });
 
@@ -642,6 +701,9 @@ export function initUiBuilder({
   /* --------------------------------------------------------- stage input */
 
   stage.addEventListener("pointerdown", onPointerDown);
+  // The person scrolled the board: a scroll echo of a follow application is
+  // filtered inside notifyViewportChanged, everything else is a real move.
+  stage.addEventListener("scroll", notifyViewportChanged, { passive: true });
 
   function onPointerDown(event) {
     if (event.button != null && event.button !== 0) return;
@@ -3046,6 +3108,9 @@ export function initUiBuilder({
     openFind() {
       openSheet("sheet-find");
     },
+    openComments() {
+      openSheet("sheet-comments");
+    },
     closeSheet() {
       closeSheet();
     },
@@ -3069,6 +3134,9 @@ export function initUiBuilder({
     },
     setPaintVisible,
     togglePaintVisible,
+    getBoardViewport,
+    applyBoardViewport,
+    getAppliedBoardScroll: () => followAppliedScroll,
     get openSheetId() {
       return openSheetId;
     },

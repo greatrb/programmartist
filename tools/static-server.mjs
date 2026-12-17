@@ -97,6 +97,7 @@ async function handleApi(request, response, url) {
         name: body.name,
         mode: body.mode,
         selection: body.selection,
+        viewport: body.viewport,
       }, key);
       sendJson(response, 200, { presence });
       return;

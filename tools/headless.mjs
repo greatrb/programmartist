@@ -5881,6 +5881,86 @@ try {
   await page.evaluate(() => window.paint.room.leave());
   await page.waitForFunction(() => !window.paint.room.current(), null, { timeout: 8000 });
 
+  /* ------------------------------------------------------- share link QR */
+
+  await page.evaluate(() => {
+    document.getElementById("paint-share-btn").click();
+  });
+  await page.click("#share-create-page");
+  await page.waitForFunction(
+    () => {
+      const panel = document.getElementById("share-room-panel");
+      return panel && panel.hidden === false && document.getElementById("share-link-input").value.includes("#room=");
+    },
+    null,
+    { timeout: 10000 },
+  );
+  const qrFirstRoom = await page.evaluate(() => window.paint.room.current());
+  const qrBefore = await page.evaluate(() => ({
+    hidden: document.getElementById("share-qr-wrap").hidden,
+    expanded: document.getElementById("share-qr-btn").getAttribute("aria-expanded"),
+  }));
+  check(
+    "the Share sheet keeps the QR code out of the way until it is asked for",
+    qrBefore.hidden === true && qrBefore.expanded === "false",
+  );
+  await page.click("#share-qr-btn");
+  await page.waitForFunction(
+    () => document.getElementById("share-qr-wrap").hidden === false,
+    null,
+    { timeout: 4000 },
+  );
+  const qrOne = await page.evaluate(() => {
+    const canvas = document.getElementById("share-qr");
+    return {
+      url: canvas.toDataURL(),
+      size: canvas.width,
+      link: document.getElementById("share-link-input").value,
+      expanded: document.getElementById("share-qr-btn").getAttribute("aria-expanded"),
+      finderDark: canvas.getContext("2d").getImageData(22, 22, 1, 1).data[0],
+      quietLight: canvas.getContext("2d").getImageData(2, 2, 1, 1).data[0],
+    };
+  });
+  check(
+    "tapping QR code draws this room's link as a canvas scannable from another screen",
+    qrOne.expanded === "true" &&
+      qrOne.size >= 145 &&
+      qrOne.size <= 245 &&
+      qrOne.link.includes(`room=${qrFirstRoom}`) &&
+      qrOne.finderDark < 100 &&
+      qrOne.quietLight > 200,
+  );
+
+  await page.evaluate(() => window.paint.room.leave());
+  await page.evaluate(() => {
+    document.getElementById("paint-share-btn").click();
+  });
+  await page.click("#share-create-page");
+  await page.waitForFunction(
+    () => {
+      const panel = document.getElementById("share-room-panel");
+      return panel && panel.hidden === false && document.getElementById("share-link-input").value.includes("#room=");
+    },
+    null,
+    { timeout: 10000 },
+  );
+  const qrSecondRoom = await page.evaluate(() => window.paint.room.current());
+  await page.click("#share-qr-btn");
+  await page.waitForFunction(
+    () => document.getElementById("share-qr-wrap").hidden === false,
+    null,
+    { timeout: 4000 },
+  );
+  const qrTwo = await page.evaluate(() => document.getElementById("share-qr").toDataURL());
+  check(
+    "a regenerated link redraws the QR code for the new room",
+    qrSecondRoom !== qrFirstRoom && qrTwo !== qrOne.url,
+  );
+  await page.click("#share-qr-btn");
+  const qrAfterToggle = await page.evaluate(() => document.getElementById("share-qr-wrap").hidden);
+  check("tapping the button again hides the QR code", qrAfterToggle === true);
+  await page.evaluate(() => window.paint.room.leave());
+
   /* --------------------------------------------------- clear Ask AI keys */
 
   const keysStroke = await page.evaluate(() => {

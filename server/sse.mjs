@@ -52,6 +52,15 @@ export function eventStream(request, response, roomId, since, passphrase = "") {
         // The client is already gone.
       }
     }
+    if (reason === "rekeyed") {
+      try {
+        response.write(
+          `event: rekeyed\ndata: ${JSON.stringify({ error: "This room's passphrase changed. Rejoin with the passphrase it now asks for." })}\n\n`,
+        );
+      } catch (error) {
+        // The client is already gone.
+      }
+    }
     rooms.removeRoomStream(roomId, closer);
     try {
       response.end();

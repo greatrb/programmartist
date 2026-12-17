@@ -19,6 +19,11 @@ export const PAGE_VERSION = 1;
 export const SHARED_PAINT_PAGE_ID = "shared";
 export const SHARED_PAINT_PAGE_NAME = "Shared painting";
 
+/** Bounds a comment pin may sit at: paper coords up to the paint canvas cap. */
+const MAX_COMMENT_COORD = 8192;
+const MAX_COMMENT_TEXT = 280;
+const MAX_COMMENT_NAME = 40;
+
 /** Extensions that all mean "a page": the mode-agnostic mapping. */
 export const PAGE_EXTENSIONS = ["page", "paint", "ui"];
 export const PAGE_ACCEPT = ".page,.paint,.ui,application/json,.json";
@@ -26,6 +31,8 @@ export const PAGE_ACCEPT = ".page,.paint,.ui,application/json,.json";
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const round2 = (value) => Math.round(value * 100) / 100;
 const num = (value, fallback) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
+const str = (value, fallback) =>
+  typeof value === "string" && value.trim() ? value.trim() : fallback;
 
 export function isPageDocument(input) {
   return Boolean(
@@ -34,6 +41,68 @@ export function isPageDocument(input) {
       !Array.isArray(input) &&
       (input.format === PAGE_FORMAT || input.format === "paint" || input.format === "ui"),
   );
+}
+
+/* ---------------------------------------------------------------- comments */
+
+/**
+ * A comment pin: a point on the paper (`screenId` absent) or on one screen
+ * (`screenId` set, `x`/`y` in that screen's pixel space), a short note, the
+ * author name and the time it was written. Comments are overlays — they never
+ * render in any export — and live on the page document like everything else,
+ * so sync, undo and autosave carry them for free.
+ */
+export function normalizeComment(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("A comment must be an object.");
+  }
+  const x = num(raw.x, NaN);
+  const y = num(raw.y, NaN);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new Error("A comment needs a numeric x and y.");
+  }
+  const comment = {
+    id: str(raw.id, uid("comment")).slice(0, 120),
+    x: round2(clamp(x, 0, MAX_COMMENT_COORD)),
+    y: round2(clamp(y, 0, MAX_COMMENT_COORD)),
+    text: String(raw.text ?? "").slice(0, MAX_COMMENT_TEXT),
+    author: str(raw.author, "Painter").slice(0, MAX_COMMENT_NAME),
+    at: str(raw.at, new Date().toISOString()),
+    resolved: raw.resolved === true,
+  };
+  const screenId = typeof raw.screenId === "string" ? raw.screenId.trim().slice(0, 120) : "";
+  if (screenId) comment.screenId = screenId;
+  const paintPageId = typeof raw.paintPageId === "string" ? raw.paintPageId.trim().slice(0, 120) : "";
+  if (paintPageId) comment.paintPageId = paintPageId;
+  if (comment.resolved) {
+    const resolvedBy = typeof raw.resolvedBy === "string" ? raw.resolvedBy.trim().slice(0, MAX_COMMENT_NAME) : "";
+    const resolvedAt = str(raw.resolvedAt, "");
+    if (resolvedBy) comment.resolvedBy = resolvedBy;
+    if (resolvedAt) comment.resolvedAt = resolvedAt;
+  }
+  return comment;
+}
+
+/** Every comment of a page document, dropping the ones that cannot be read. */
+export function normalizeComments(raw, repair = true) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  raw.forEach((item, index) => {
+    try {
+      const comment = normalizeComment(item);
+      if (seen.has(comment.id)) {
+        if (!repair) throw new Error(`Two comments share the id ${JSON.stringify(comment.id)}.`);
+        comment.id = uid("comment");
+      }
+      seen.add(comment.id);
+      out.push(comment);
+    } catch (error) {
+      if (!repair) throw new Error(`comments[${index}]: ${error.message}`);
+      console.warn("Paint dropped a comment:", error.message);
+    }
+  });
+  return out;
 }
 
 /** The default UI half: a blank screen, or the starter kit's welcome screen. */
@@ -68,7 +137,7 @@ export function defaultPaintDocument(name = "Untitled") {
 }
 
 /** Join a paint half and a UI half into one page document. */
-export function mergeHalves(paintDoc, uiDoc, name, sizing, paintPages = []) {
+export function mergeHalves(paintDoc, uiDoc, name, sizing, paintPages = [], comments = []) {
   const screens = uiDoc.screens || [];
   const sameSize =
     screens.length > 0 &&
@@ -90,6 +159,7 @@ export function mergeHalves(paintDoc, uiDoc, name, sizing, paintPages = []) {
     strokes: cloneDoc(paintDoc.strokes),
     images: cloneDoc(paintDoc.images),
     paintPages: cloneDoc(Array.isArray(paintPages) ? paintPages : []),
+    comments: cloneDoc(Array.isArray(comments) ? comments : []),
     sizing: resolved,
     tokens: cloneDoc(uiDoc.tokens),
     components: cloneDoc(uiDoc.components),
@@ -572,7 +642,7 @@ export function withPaintHalf(pageDoc, paintDoc, screenId) {
     components: pageDoc.components,
     screens: pageDoc.screens,
   };
-  return mergeHalves(paint, uiDoc, paint.name, pageDoc.sizing, pageDoc.paintPages || []);
+  return mergeHalves(paint, uiDoc, paint.name, pageDoc.sizing, pageDoc.paintPages || [], pageDoc.comments || []);
 }
 
 /** Join two halves read from the shelf; either may be missing. */
@@ -606,6 +676,7 @@ export function normalizePage(input, options = {}) {
     const uiDoc = normalizeUiDocument({ ...input, format: "ui", version: 1 }, { repair });
     const paintPages = normalizePaintPages(input.paintPages, paintDoc.canvas, repair);
     const doc = mergeHalves(paintDoc, uiDoc, input.name, input.sizing, paintPages);
+    doc.comments = normalizeComments(input.comments, repair);
     reconcilePaintPageRefs(doc, repair);
     return doc;
   }

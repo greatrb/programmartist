@@ -345,6 +345,7 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
       renderBrushPresets();
     }
     if (id === "sheet-guides") syncGuides();
+    if (id === "sheet-comments" && window.paintComments) window.paintComments.renderSheet();
     openSheetId = id;
     sheet.classList.add("open");
     sheet.setAttribute("aria-hidden", "false");
@@ -2586,6 +2587,9 @@ export function initUI({ store, view, onNewPage = null, onOpenDocument = null, o
     },
     openHistory() {
       openSheet("sheet-history");
+    },
+    openComments() {
+      openSheet("sheet-comments");
     },
     openSize() {
       openSheet("sheet-size");

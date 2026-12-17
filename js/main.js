@@ -27,6 +27,8 @@ import { initPresentation } from "./presentation.js";
 import { exportDocument, fileName, saveBlob } from "./export.js";
 import { api as roomApi, initRoom, keyHeaders } from "./room.js";
 import { initLive } from "./live.js";
+import { initFollow } from "./follow.js";
+import { initComments } from "./comments.js";
 
 const byId = (id) => document.getElementById(id);
 
@@ -38,9 +40,11 @@ let startScreen = null;
 let presentation = null;
 let room = null;
 let live = null;
+let follow = null;
 let liveBaselineDoc = null;
 let pendingRoom = null;
 let readOnlyRoom = false;
+
 const view = new PaintView({
   main: byId("paper"),
   overlay: byId("overlay"),
@@ -58,6 +62,7 @@ const view = new PaintView({
   onUseColor: (hex) => {
     if (ui) ui.rememberRecentColor(hex);
   },
+  onUserViewport: () => onLocalViewportMove(),
 });
 
 ui = initUI({
@@ -547,6 +552,7 @@ function handlePaintHere({ nodeId, screenId } = {}) {
   setReturnBar(true, `Painting “${info.name}” — strokes land on its clipped layer`);
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
+      if (follow) follow.userMoved();
       view.focusRect(clip);
       view.requestRender();
     });
@@ -567,11 +573,36 @@ builder = initUiBuilder({
   onPresent: () => {
     if (presentation) presentation.open();
   },
+  onViewportChanged: () => onLocalViewportMove(),
 });
-presentation = initPresentation({ store });
+presentation = initPresentation({
+  store,
+  onUserViewport: () => onLocalViewportMove(),
+});
 window.paint.presentation = presentation;
 window.uiAgent = builder.agent.api;
 window.screens = { store, agent: builder.agent, builder };
+
+/* -------------------------------------------------------------- comments */
+
+const commentsApi = initComments({
+  store,
+  view,
+  notify: (text) => ui.toast(text),
+  openSheet: () => {
+    if (document.body.dataset.mode === "builder" && builder) builder.openComments();
+    else if (ui) ui.openComments();
+  },
+  closeSheet: () => {
+    if (document.body.dataset.mode === "builder" && builder) builder.closeSheet();
+    else if (ui) ui.closeSheets();
+  },
+  liveName: () => (live && live.isActive() ? live.name || "Painter" : "Painter"),
+});
+window.paintComments = commentsApi;
+view.commentsApi = commentsApi;
+window.paint.comments = commentsApi;
+
 
 /* ------------------------------------------------------- room and live */
 
@@ -581,11 +612,90 @@ function closeOpenSheets() {
   if (room && typeof room.close === "function") room.close();
 }
 
+/**
+ * What this browser is looking at right now, published with presence so
+ * another painter can follow it: the mode, the active screen and either the
+ * paint canvas' document-space centre with its zoom, or the Screens board's
+ * scroll fractions with its zoom (null when the board is fitted).
+ */
+function readLocalViewport() {
+  if (!pageOpen) return null;
+  // While Presentation is open it is this browser's viewport: what it shows is
+  // the screen being presented, and there is no pan of its own to publish.
+  if (presentation && presentation.isOpen()) {
+    const shown =
+      typeof presentation.getScreenId === "function" ? presentation.getScreenId() : store.activeScreenId;
+    return { mode: "paint", screenId: shown || store.activeScreenId };
+  }
+  if (document.body.dataset.mode === "builder" && builder && typeof builder.getBoardViewport === "function") {
+    return builder.getBoardViewport();
+  }
+  if (!(view.cssWidth > 1) || !(view.cssHeight > 1) || !(view.zoom > 0)) return null;
+  return {
+    mode: "paint",
+    screenId: store.activeScreenId,
+    zoom: Math.round(view.zoom * 100) / 100,
+    x: Math.round(((view.cssWidth / 2 - view.panX) / view.zoom) * 100) / 100,
+    y: Math.round(((view.cssHeight / 2 - view.panY) / view.zoom) * 100) / 100,
+  };
+}
+
+/**
+ * The person moved this browser's viewport themselves: following that painter
+ * ends at once, and the new view is published for whoever follows this one.
+ */
+function onLocalViewportMove() {
+  if (follow && follow.isFollowing()) follow.userMoved();
+  if (live && live.isActive() && typeof live.viewportChanged === "function") live.viewportChanged();
+}
+
+/**
+ * Put this viewport where a followed painter is: their mode, active screen and
+ * pan position. Presentation tracks the screen they are on; the studio tracks
+ * everything. Only view state moves — the page, the followed side's active
+ * screen and both undo stacks stay exactly as they are.
+ */
+function applyFollowViewport(viewport) {
+  if (!viewport || typeof viewport !== "object" || !pageOpen) return;
+  if (presentation && presentation.isOpen() && typeof presentation.applyFollowScreen === "function") {
+    presentation.applyFollowScreen(viewport.screenId);
+    return;
+  }
+  if (viewport.mode === "builder") {
+    if (document.body.dataset.mode !== "builder") setMode("builder");
+    requestAnimationFrame(() => {
+      if (builder && typeof builder.applyBoardViewport === "function") builder.applyBoardViewport(viewport);
+    });
+    return;
+  }
+  if (document.body.dataset.mode !== "paint") setMode("paint");
+  requestAnimationFrame(() => {
+    // setMode("paint") fits the canvas one frame out; the followed view wins.
+    if (viewport.screenId && store.activeScreenId !== viewport.screenId) {
+      if ((store.doc.screens || []).some((screen) => screen.id === viewport.screenId)) {
+        store.setActiveScreen(viewport.screenId);
+      }
+    }
+    const zoom = Number(viewport.zoom);
+    const x = Number(viewport.x);
+    const y = Number(viewport.y);
+    if (!Number.isFinite(zoom) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const fitted = Math.min(12, Math.max(0.03, zoom));
+    view.autoFit = false;
+    view.zoom = fitted;
+    view.panX = view.cssWidth / 2 - x * fitted;
+    view.panY = view.cssHeight / 2 - y * fitted;
+    view.render();
+    if (ui) ui.setZoom();
+  });
+}
+
 live = initLive({
   api: (path, options) => roomApi(path, options),
   getStore: () => store,
   notify: (text) => ui.toast(text),
   roomHeaders: (roomId) => keyHeaders(roomId),
+  getViewport: readLocalViewport,
   onRemoteOps: (ops, next, meta) => {
     if (!pageOpen) return;
     store.setDocument(next, { record: false });
@@ -610,6 +720,7 @@ live = initLive({
   onPresence: () => {
     updatePresence();
     syncRemoteSelections();
+    if (follow) follow.syncPresence(live.getPresence());
   },
   onConnection: (connected) => {
     if (!connected && live && live.isActive()) {
@@ -620,7 +731,18 @@ live = initLive({
     if (room) room.ended(message);
     else ui.toast(message || "That collaboration link is no longer live.");
   },
+  onKeyRefused: () => {
+    if (room && typeof room.askForKey === "function") room.askForKey();
+    else ui.toast("This room's passphrase changed; rejoin it to keep the live page.");
+  },
 });
+
+follow = initFollow({
+  getPresence: () => (live && live.isActive() ? live.getPresence() : []),
+  applyViewport: applyFollowViewport,
+  notify: (text) => ui.toast(text),
+});
+window.paint.follow = follow;
 
 room = initRoom({
   api: roomApi,
@@ -647,10 +769,14 @@ room = initRoom({
     return applyRoomState(record);
   },
   onLeave: (backup) => {
+    if (follow) follow.roomEnded();
     live.disconnect();
     if (presentation && presentation.isOpen()) presentation.close();
     setReadOnlyRoom(false);
     if (backup) adoptPage(backup, { force: true, leaveWithoutSaving: true });
+  },
+  onKeyUpdated: () => {
+    if (live && typeof live.reconnect === "function") live.reconnect();
   },
 });
 

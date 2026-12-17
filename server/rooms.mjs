@@ -21,9 +21,11 @@ const MAX_BATCH_OPS = 2000;
 const MAX_BATCH_BYTES = 768 * 1024;
 const MAX_STREAMS_PER_ROOM = 40;
 const MAX_OPS_PER_MINUTE = 240;
-// Two presence writes a second covers three painters heartbeating every 5 s
-// while making selection changes; a flood of thousands a second is refused.
-const MAX_PRESENCE_WRITES_PER_MINUTE = 120;
+// Four presence writes a second covers three painters heartbeating every 5 s
+// while changing selection or being followed (viewports ride presence and are
+// throttled to one write a second client-side); a flood of thousands a second is
+// still refused.
+const MAX_PRESENCE_WRITES_PER_MINUTE = 240;
 // Wrong passphrase guesses per room per minute; the capability itself is
 // already unguessable, this only keeps an online guesser slow.
 const MAX_KEY_ATTEMPTS_PER_MINUTE = 20;
@@ -218,6 +220,34 @@ function countFailedAttempt(room) {
   }
 }
 
+/**
+ * The viewport a painter publishes so another painter can follow it: a mode,
+ * the active screen and either the paint viewport's document-space centre and
+ * zoom or the Screens board's scroll fractions. Everything is bounded and
+ * rounded; anything malformed becomes a viewport without that field.
+ */
+function cleanViewport(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const bounded = (value, low, high) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.round(Math.min(high, Math.max(low, n)) * 100) / 100 : null;
+  };
+  const viewport = { mode: input.mode === "builder" ? "builder" : "paint" };
+  viewport.screenId =
+    typeof input.screenId === "string" && input.screenId ? input.screenId.slice(0, 120) : null;
+  const zoom = bounded(input.zoom, 0.01, 64);
+  if (zoom != null) viewport.zoom = zoom;
+  const x = bounded(input.x, -100000, 100000);
+  if (x != null) viewport.x = x;
+  const y = bounded(input.y, -100000, 100000);
+  if (y != null) viewport.y = y;
+  const fx = bounded(input.fx, 0, 1);
+  if (fx != null) viewport.fx = fx;
+  const fy = bounded(input.fy, 0, 1);
+  if (fy != null) viewport.fy = fy;
+  return viewport;
+}
+
 function presenceList(room) {
   const now = Date.now();
   const out = [];
@@ -232,6 +262,7 @@ function presenceList(room) {
       name: entry.name,
       mode: entry.mode,
       selection: entry.selection,
+      viewport: entry.viewport,
       lastSeen: entry.lastSeen,
     });
   }
@@ -309,6 +340,37 @@ export function revokeRoom(roomId, passphrase) {
   if (role !== "edit") throw httpError(403, "This is a view-only collaboration link.");
   removeRoom(room.id);
   return { ok: true };
+}
+
+/**
+ * Rotate or remove a live room's passphrase. The request must present the
+ * passphrase the room currently asks for and must come over the edit link, so
+ * a view-only connection cannot re-key the room out from under its editors.
+ * The new text becomes a fresh salted digest; the old digest is dropped, so a
+ * browser still holding the old passphrase answers 403 at its next request and
+ * is asked for the new one at its next join. An empty new passphrase removes
+ * the protection entirely.
+ */
+export function setRoomKey(roomId, passphrase, nextPassphrase) {
+  const { room, role } = findAccess(roomId, passphrase);
+  if (role !== "edit") throw httpError(403, "This is a view-only collaboration link.");
+  // The new key is validated before the live room is touched, so a rejected
+  // passphrase cannot strip the room's protection as a side effect.
+  const nextKey = nextPassphrase ? makeRoomKey(nextPassphrase) : null;
+  room.key = nextKey;
+  room.attempts = null;
+  room.lastActivity = Date.now();
+  // Every open stream was authenticated with the old passphrase, so it is
+  // closed and each browser rejoins, presenting the passphrase it holds: the
+  // one that rotated the room succeeds at once, everyone else is asked.
+  for (const close of [...(room.streamClosers || [])]) {
+    try {
+      close("rekeyed");
+    } catch (error) {
+      // The stream is already gone.
+    }
+  }
+  return { ok: true, protected: Boolean(room.key) };
 }
 
 export function roomPresence(roomId, passphrase) {
@@ -454,6 +516,7 @@ export function touchRoomPresence(roomId, actor, payload = {}, passphrase = "") 
             nodeId: typeof payload.selection.nodeId === "string" ? payload.selection.nodeId.slice(0, 120) : null,
           }
         : null,
+    viewport: cleanViewport(payload.viewport),
     lastSeen: Date.now(),
   });
   room.presenceVersion += 1;

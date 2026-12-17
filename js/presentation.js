@@ -17,7 +17,7 @@ const MAX_ZOOM = 4;
 const SWIPE_MIN = 40;
 const SWIPE_RATIO = 1.2;
 
-export function initPresentation({ store }) {
+export function initPresentation({ store, onUserViewport = null }) {
   const root = document.getElementById("presentation");
   const stage = document.getElementById("presentation-stage");
   const canvas = document.getElementById("presentation-canvas");
@@ -71,6 +71,9 @@ export function initPresentation({ store }) {
   let hoveredLinkNodeId = "";
   let hoveredLinkScreenId = "";
   let linkHintScreenId = "";
+  // The person moved this viewer themselves (a swipe, a zoom, a tap on a link
+  // or the pill): a live room uses this to stop following their viewport.
+  const notifyUserViewport = typeof onUserViewport === "function" ? onUserViewport : () => {};
 
   const visibleScreens = () =>
     Array.isArray(store.doc.screens) ? store.doc.screens.filter((screen) => screen.visible !== false) : [];
@@ -121,6 +124,7 @@ export function initPresentation({ store }) {
   function setZoomMode(mode) {
     zoomMode = mode === "actual" || mode === "double" ? mode : "fit";
     if (shown) render();
+    notifyUserViewport();
     return true;
   }
 
@@ -134,6 +138,7 @@ export function initPresentation({ store }) {
     zoomMode = "custom";
     zoomLevel = next;
     render();
+    notifyUserViewport();
     return true;
   }
 
@@ -170,6 +175,7 @@ export function initPresentation({ store }) {
     linkHistory.length = target.stackIndex;
     index = target.index;
     render();
+    notifyUserViewport();
     return true;
   }
 
@@ -213,6 +219,7 @@ export function initPresentation({ store }) {
       if (current.id) linkHistory.push(current.id);
       index = targetIndex;
       render();
+      notifyUserViewport();
     }
     return true;
   }
@@ -503,6 +510,22 @@ export function initPresentation({ store }) {
     linkHistory.length = 0;
     index = nextIndex;
     render();
+    notifyUserViewport();
+    return true;
+  }
+
+  /**
+   * Following a painter: show the screen they are on. Only visible screens are
+   * candidates (a hidden or missing screen is ignored, as with links), and a
+   * move here is never a person's move, so it does not end the following.
+   */
+  function applyFollowScreen(screenId) {
+    if (!shown || !screenId) return false;
+    const screens = currentScreens();
+    const target = screens.findIndex((screen) => screen.id === screenId);
+    if (target < 0 || target === index) return false;
+    index = target;
+    render();
     return true;
   }
 
@@ -678,12 +701,14 @@ export function initPresentation({ store }) {
   function onPointerUp(event) {
     if (!pointers.has(event.pointerId)) return;
     const wasPinching = Boolean(pinch);
+    const pinchChanged = wasPinching && pinch && pinch.lastScale !== pinch.startScale;
     pointers.delete(event.pointerId);
     if (wasPinching) {
       if (pointers.size < 2) {
         pinch = null;
         swipe = null;
       }
+      if (pinchChanged) notifyUserViewport();
       return;
     }
     if (!swipe || event.pointerId !== swipe.pointerId) return;
@@ -760,6 +785,7 @@ export function initPresentation({ store }) {
     next: () => step(1),
     prev: () => step(-1),
     back: () => goBack(),
+    applyFollowScreen,
     setLocked,
     isLocked: () => locked,
     isOpen: () => shown,

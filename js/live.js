@@ -3,14 +3,19 @@
 // POST + Server-Sent Events, not WebSockets: the server polls its in-memory op
 // log and streams new ops, and reconnects with Last-Event-ID. Local commits
 // become ops queued in memory, so three edits made offline replay once on
-// reconnect. Presence is an actor, name, mode and selection, heartbeated every
-// 5 s. This transport holds no accounts: a room capability (edit or separate
-// view) is the only key, and a view-only connection never publishes ops.
+// reconnect. Presence is an actor, name, mode, selection and viewport, heartbeat
+// every 5 s and sent sooner when the viewport moves. This transport holds no
+// accounts: a room capability (edit or separate view) is the only key, and a
+// view-only connection never publishes ops.
 
 import { applyOps, diffPage, opPath } from "./ops.js";
 
 const HEARTBEAT_MS = 5000;
 const RETRY_MS = 1500;
+// Following rides presence too: a painter's viewport (mode, active screen, pan
+// position) is re-sent at most once a second while it moves, so the room's
+// presence write budget stays well under its ceiling.
+const VIEWPORT_MIN_MS = 1000;
 // An SSE event larger than this is dropped: the server's batch cap is far below
 // it, so anything bigger is malformed or hostile rather than a real update.
 const MAX_EVENT_BYTES = 2 * 1024 * 1024;
@@ -36,7 +41,9 @@ export function initLive(options = {}) {
     onConnection = () => {},
     onOpsAck = () => {},
     onRoomGone = (message) => notify(message),
+    onKeyRefused = () => {},
     roomHeaders = () => null,
+    getViewport = () => null,
   } = options;
   if (typeof api !== "function") throw new Error("Live collaboration needs the room api.");
   if (typeof getStore !== "function") throw new Error("Live collaboration needs the page store.");
@@ -58,9 +65,26 @@ export function initLive(options = {}) {
   let presenceTimer = 0;
   let closed = true;
   let readOnly = false;
+  // Set once the room has refused our passphrase, so one refusal asks for the
+  // new one a single time instead of prompting on every failed heartbeat.
+  let keyRefused = false;
+  // The viewport this browser publishes with presence, and the throttle that
+  // keeps a moving viewport from spending the room's presence budget.
+  let viewportTimer = 0;
+  let lastViewportSent = 0;
 
   function isActive() {
     return Boolean(roomId);
+  }
+
+  /** What main.js sees right now, or null when it cannot describe a viewport. */
+  function currentViewport() {
+    if (typeof getViewport !== "function") return null;
+    try {
+      return getViewport() || null;
+    } catch (error) {
+      return null;
+    }
   }
 
   function isReadOnly() {
@@ -69,6 +93,13 @@ export function initLive(options = {}) {
 
   function isConnected() {
     return connected;
+  }
+
+  /** The room asked for a passphrase we do not hold; the sheet decides what to ask. */
+  function refuseKey() {
+    if (keyRefused) return;
+    keyRefused = true;
+    onKeyRefused();
   }
 
   function sendPresence() {
@@ -84,11 +115,13 @@ export function initLive(options = {}) {
             name: painterName,
             mode: localMode,
             selection: localSelection,
+            viewport: currentViewport(),
           },
         });
       } catch (error) {
         // Offline presence is simply retried by the next heartbeat.
         if (error && error.status === 404) roomGone("That collaboration link is no longer live.");
+        else if (error && error.status === 403 && error.data && error.data.passphraseRequired) refuseKey();
       }
     }, 40);
   }
@@ -97,6 +130,29 @@ export function initLive(options = {}) {
     clearTimeout(presenceTimer);
     presenceTimer = 0;
     sendPresence();
+  }
+
+  /**
+   * This browser's viewport moved (a pan, a zoom, a screen switch): publish it
+   * so another painter can follow it. At most one presence write a second;
+   * a trailing send carries the position the movement settled on.
+   */
+  function viewportChanged() {
+    if (!roomId || closed) return;
+    const now = Date.now();
+    const wait = Math.max(0, VIEWPORT_MIN_MS - (now - lastViewportSent));
+    if (!wait) {
+      lastViewportSent = now;
+      sendNowPresence();
+      return;
+    }
+    if (viewportTimer) return;
+    viewportTimer = setTimeout(() => {
+      viewportTimer = 0;
+      if (!roomId || closed) return;
+      lastViewportSent = Date.now();
+      sendNowPresence();
+    }, wait);
   }
 
   function setPresence(list) {
@@ -159,6 +215,14 @@ export function initLive(options = {}) {
     }
     if (event === "gone") {
       roomGone((payload && payload.error) || "That collaboration link is no longer live.");
+      return;
+    }
+    if (event === "rekeyed") {
+      // The room's passphrase changed under us. The server has already closed
+      // this stream; the reconnect below presents whatever passphrase this
+      // browser holds, and the refusal path asks for the new one.
+      connected = false;
+      onConnection(false);
       return;
     }
     if (event === "error") {
@@ -228,8 +292,12 @@ export function initLive(options = {}) {
         return;
       }
       if (!response.ok || !response.body) {
-        if (response.status === 401 || response.status === 403) {
+        if (response.status === 401) {
           notify("Live collaboration is not available for this page.");
+          return;
+        }
+        if (response.status === 403) {
+          refuseKey();
           return;
         }
         throw new Error(`Live stream failed (${response.status}).`);
@@ -301,6 +369,12 @@ export function initLive(options = {}) {
       flushing = false;
       if (error.status === 401 || error.status === 403 || error.status === 404) {
         const message = error.message || "Live collaboration was refused.";
+        if (error.status === 403 && error.data && error.data.passphraseRequired) {
+          // The passphrase changed under us; the queued edits stay queued and
+          // replay once this browser rejoins with the new one.
+          refuseKey();
+          return;
+        }
         queue = [];
         if (error.status === 404) {
           roomGone(message);
@@ -336,6 +410,7 @@ export function initLive(options = {}) {
   function connect(nextRoomId, options = {}) {
     disconnect();
     roomId = nextRoomId;
+    keyRefused = false;
     painterName = typeof options.name === "string" && options.name.trim() ? options.name.trim().slice(0, 24) : "Painter";
     since = Number.isFinite(Number(options.seq)) ? Number(options.seq) : 0;
     readOnly = options.readOnly === true;
@@ -362,9 +437,11 @@ export function initLive(options = {}) {
     clearTimeout(retryTimer);
     clearTimeout(flushTimer);
     clearTimeout(presenceTimer);
+    clearTimeout(viewportTimer);
     retryTimer = 0;
     flushTimer = 0;
     presenceTimer = 0;
+    viewportTimer = 0;
     clearInterval(heartbeatTimer);
     heartbeatTimer = 0;
     if (streamController) {
@@ -385,6 +462,22 @@ export function initLive(options = {}) {
     if (!roomId) return;
     disconnect();
     onRoomGone(text);
+  }
+
+  /**
+   * Rejoin the live room with whatever passphrase this browser now holds,
+   * after a re-key or once the person has answered the prompt. Nothing about
+   * the page, the queue or the presence state changes; the stream replays from
+   * the last seq it saw.
+   */
+  function reconnect() {
+    if (!roomId || closed) return;
+    keyRefused = false;
+    clearTimeout(retryTimer);
+    retryTimer = 0;
+    connected = false;
+    connectStream();
+    flushQueue();
   }
 
   function resetBaseline() {
@@ -409,6 +502,7 @@ export function initLive(options = {}) {
   return {
     connect,
     disconnect,
+    reconnect,
     publishLocal,
     resetBaseline,
     isActive,
@@ -436,8 +530,12 @@ export function initLive(options = {}) {
       localSelection = normalized;
       sendNowPresence();
     },
+    viewportChanged,
     flush: flushQueue,
     pending: () => queue.length,
     actor,
+    get name() {
+      return painterName;
+    },
   };
 }

@@ -19,6 +19,10 @@ one undo stack and one autosave.
   ],
   "sizing": { "linked": true, "scale": true },
 
+  "comments": [
+    { "id": "comment-…", "x": 120, "y": 340, "text": "Wider hero?", "author": "Rae", "at": "…", "resolved": false }
+  ],
+
   "tokens": { … },
   "components": [ … ],
   "screens": [ { "id": "screen-welcome", "paintPageId": "paint-…", … } ]
@@ -59,6 +63,26 @@ export (PNG, JPEG, Print, SVG, PDF, HTML/CSS, SwiftUI and the Page bundle) and
 painted image fills resolve each screen’s paint page, so two screens with
 different paint pages show different paintings. Paint pages and their screen
 bindings round-trip in the one page JSON, undo stack, sync and recents.
+
+## Comment pins
+
+A page may carry a `comments` array of **pinned comments**. Each comment is
+`{ id, x, y, text, author, at, resolved }` plus, for a pin dropped on a screen,
+`screenId` with `x`/`y` in that screen's pixel space; a pin on the paper stores
+page coordinates and may carry the `paintPageId` it was dropped on. `author` is
+the painter's room name and `at` the time it was written; `resolved` (with
+`resolvedBy`/`resolvedAt`) marks a handled pin.
+
+Comments are **overlays**: the pin is drawn over the page — in Paint on the
+paper (a screen pin sits on the active screen's fitted rect), in Screens as a
+small numbered DOM pin inside that screen's board shell, with the author's name
+on hover — and they are listed in the **Comments** sheet of either mode, where
+anyone in the room can resolve, reopen or delete a pin. Adding, resolving and
+deleting are ordinary undoable page changes, so the existing live ops, tab sync
+and autosave carry them; a view-only link sees pins but cannot change them.
+Nothing that renders or exports the page (PNG, JPEG, Print, SVG, PDF, Screens
+PDF, Screens PNGs, HTML/CSS, SwiftUI, the Page bundle) reads `comments`, so
+pins never appear in an export.
 
 ## Page size
 

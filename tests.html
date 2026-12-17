@@ -90,6 +90,7 @@
       } from "./js/ui-model.js";
       import { exportCss, exportDesignTokensData, exportDesignTokensJSON, exportHtml, exportInteractiveHtml, exportSwiftUI, exportUiDocument } from "./js/ui-export.js";
       import { applyOps, diffPage, validateOps } from "./js/ops.js";
+      import { drawQr, qrMatrix } from "./js/qr.js";
       import { UiAgent, applyUiCommand, applyUiScript, normalizeUiScript } from "./js/ui-agent.js";
       import {
         PageStore,
@@ -97,6 +98,7 @@
         assignPaintPage,
         createPageDocument,
         createPaintPageForScreen,
+        normalizeComments,
         normalizePage,
         paintDocFor,
         paintPageFor,
@@ -1051,6 +1053,50 @@
         for (const node of withoutLinks.screens[0].nodes) delete node.linkScreenId;
         assert(exportHtml(doc) === exportHtml(withoutLinks), "HTML export is unchanged by a link");
         assert(exportSwiftUI(doc) === exportSwiftUI(withoutLinks), "SwiftUI export is unchanged by a link");
+      });
+
+      await test("comment pins live on the page, round-trip, sync as ops and stay out of exports", () => {
+        const page = createPageDocument({ width: 390, height: 844, starter: false, name: "Comment Test" });
+        page.comments = [
+          { id: "comment-paper", x: 30.5, y: 120, text: "  Wider hero?  ", author: "Rae", at: "2026-01-02T03:04:05.000Z" },
+          { id: "comment-screen", x: 12, y: 40, text: "Move the button", author: "Sam", at: "2026-01-02T03:05:00.000Z", screenId: page.screens[0].id },
+        ];
+        const doc = normalizePage(JSON.parse(JSON.stringify(page)), { repair: false });
+        assert(doc.comments.length === 2, "a page keeps its comments");
+        assert(doc.comments[0].text === "Wider hero?", "a comment note is kept as written");
+        assert(!("screenId" in doc.comments[0]), "a paper comment carries no screen id");
+        assert(doc.comments[1].screenId === page.screens[0].id, "a screen comment names its screen");
+        const round = normalizePage(JSON.parse(JSON.stringify(doc)), { repair: false });
+        assert(JSON.stringify(round.comments) === JSON.stringify(doc.comments), "comments round-trip in a page");
+        assert(normalizeComments([{ id: "comment-bad" }]).length === 0, "repair drops a comment without a point");
+        const before = JSON.stringify(doc);
+        const noComments = JSON.parse(before);
+        delete noComments.comments;
+        assert(exportHtml(doc) === exportHtml(noComments), "HTML export is unchanged by comments");
+        const svg = await (await exportDocument(doc, "svg")).blob.text();
+        assert(!svg.toLowerCase().includes("wider hero"), "SVG export never renders comments");
+        const png = await exportDocument(doc, "png");
+        assert(png.blob.size > 0, "PNG export still renders");
+        assert(JSON.stringify(doc) === before, "exporting never modifies comments");
+
+        const store = new PageStore(doc);
+        store.change((draft) => {
+          draft.comments[0].resolved = true;
+          draft.comments[0].resolvedBy = "Sam";
+        });
+        assert(store.undoStack.length === 1, "resolving a comment is one undo step");
+        assert(store.doc.comments[0].resolved === true, "a resolved comment stays listed");
+        const ops = diffPage(doc, store.doc, { actor: "sam" });
+        assert(ops.length >= 1 && ops.every((op) => op.p.startsWith("comments/")), "resolving syncs as comment ops");
+        const merged = applyOps(doc, ops);
+        assert(merged.comments[0].resolved === true, "another browser applies the resolution");
+        store.undo();
+        assert(store.doc.comments[0].resolved === false, "undo takes a resolution back");
+        store.change((draft) => {
+          draft.comments.splice(0, 1);
+        });
+        const delOps = diffPage(store.undoStack[store.undoStack.length - 1], store.doc, { actor: "sam" });
+        assert(delOps.some((op) => op.k === "del" && op.p === `comments/comment-paper`), "deleting syncs as a del op");
       });
 
       await test("image descriptions round-trip and reach HTML and SwiftUI without changing geometry", () => {
@@ -3355,6 +3401,90 @@
             brand.includes("#4a6fa5"),
           "brand guidelines record the name, tagline, palette and modes",
         );
+      });
+
+      /* ------------------------------------------------------------- QR code */
+
+      await test("a link becomes the smallest matrix that holds it", () => {
+        const short = qrMatrix("https://x.io");
+        assert(short.size === 21, "a 12-character link fits version 1 at 21 modules");
+        const v2 = qrMatrix(`https://x.io/${"a".repeat(13)}`);
+        assert(v2.size === 25, "a 26-character link fits version 2 at 25 modules");
+        const v4 = qrMatrix(`https://x.io/${"a".repeat(49)}`);
+        assert(v4.size === 33, "a 62-character link fits version 4 at 33 modules");
+        const v6 = qrMatrix(`https://x.io/${"a".repeat(93)}`);
+        assert(v6.size === 41, "a 106-character link fits version 6 at 41 modules");
+        let threw = null;
+        try {
+          qrMatrix(`https://x.io/${"a".repeat(107)}`);
+        } catch (error) {
+          threw = error;
+        }
+        assert(threw && /too long/.test(threw.message), "a link past the supported range says so");
+        const again = qrMatrix("https://x.io");
+        assert(
+          again.modules.every((row, index) => row.every((value, index2) => value === short.modules[index][index2])),
+          "the same link is deterministic",
+        );
+      });
+
+      await test("the matrix keeps its finder rings, timing line and dark module", () => {
+        const { size, modules } = qrMatrix("https://x.io");
+        const finderCorner = (r, c) => {
+          const dist = Math.max(Math.abs(r - 3), Math.abs(c - 3));
+          return dist === 3 || dist <= 1 ? 1 : 0;
+        };
+        let cornersOk = true;
+        for (const [row, col] of [
+          [0, 0],
+          [0, size - 7],
+          [size - 7, 0],
+        ]) {
+          for (let r = 0; r < 7; r += 1) {
+            for (let c = 0; c < 7; c += 1) {
+              if (modules[row + r][col + c] !== finderCorner(r, c)) cornersOk = false;
+            }
+          }
+        }
+        assert(cornersOk, "all three finder rings sit at the corners");
+        let timingOk = true;
+        for (let i = 8; i < size - 8; i += 1) {
+          if (modules[6][i] !== (i % 2 === 0 ? 1 : 0) || modules[i][6] !== (i % 2 === 0 ? 1 : 0)) timingOk = false;
+        }
+        assert(timingOk, "the timing lines alternate light and dark between the finders");
+        assert(modules[size - 8][8] === 1, "the dark module sits at its corner");
+        assert(modules[7][7] === 0, "the separator around the finder stays light");
+        let dark = 0;
+        for (const row of modules) for (const value of row) dark += value;
+        const percent = (dark * 100) / (size * size);
+        assert(percent > 25 && percent < 75, "a healthy share of the matrix is dark");
+      });
+
+      await test("different links draw different matrices", () => {
+        const one = qrMatrix("https://x.io/#room=AAAAAAAAAAAAAAAAAAAAAA");
+        const two = qrMatrix("https://x.io/#room=BBBBBBBBBBBBBBBBBBBBBB");
+        let differs = false;
+        for (let r = 0; r < one.size && !differs; r += 1) {
+          for (let c = 0; c < one.size; c += 1) {
+            if (one.modules[r][c] !== two.modules[r][c]) {
+              differs = true;
+              break;
+            }
+          }
+        }
+        assert(differs, "two links are not the same code");
+      });
+
+      await test("the canvas draws the matrix with a quiet zone around it", () => {
+        const canvas = document.createElement("canvas");
+        const drawn = drawQr(canvas, "https://x.io");
+        assert(drawn.size === 21, "the matrix behind the drawing is version 1");
+        assert(canvas.width === (21 + 8) * 5 && canvas.height === (21 + 8) * 5, "the canvas leaves a quiet zone");
+        const ctx = canvas.getContext("2d");
+        const light = ctx.getImageData(2, 2, 1, 1).data;
+        const darkModule = ctx.getImageData(8 * 5 + 2, 8 * 5 + 2, 1, 1).data;
+        assert(light[0] > 200 && light[2] > 200, "the quiet zone is light");
+        assert(darkModule[0] < 100, "a dark module is dark on the canvas");
       });
 
       window.__paintTests = { passed, failed };
